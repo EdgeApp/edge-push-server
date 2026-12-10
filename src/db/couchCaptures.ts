@@ -1,0 +1,92 @@
+import {
+  asBoolean,
+  asObject,
+  asOptional,
+  asString,
+  asValue,
+  uncleaner
+} from 'cleaners'
+import { randomBytes } from 'crypto'
+import { DatabaseSetup, makeMangoIndex } from 'edge-server-tools'
+import { base64 } from 'rfc4648'
+
+import { Device } from '../types/pushTypes'
+import { Delivery } from '../util/delivery'
+import { SendableMessage } from '../util/pushSender'
+import { DbConnections } from './dbConnections'
+
+/**
+ * A message that a capture-only server would have sent to one device,
+ * or decided not to send. The device token itself is never stored.
+ */
+export const asCapture = asObject({
+  _id: asString,
+  capturedAt: asString,
+  deviceId: asString,
+  loginId: asOptional(asString),
+  apiKey: asOptional(asString),
+  hasToken: asBoolean,
+  title: asString,
+  body: asString,
+  data: asObject(asString),
+  isPriceChange: asBoolean,
+  isMarketing: asBoolean,
+  outcome: asValue('captured', 'skipped'),
+  reason: asOptional(
+    asValue('marketing-off', 'price-changes-off', 'no-api-key', 'no-token')
+  )
+})
+export type Capture = ReturnType<typeof asCapture>
+export const wasCapture = uncleaner(asCapture)
+
+export const couchCapturesSetup: DatabaseSetup = {
+  name: 'push-captures',
+  documents: {
+    '_design/loginId-deviceId': makeMangoIndex('loginId-deviceId', [
+      'loginId',
+      'deviceId'
+    ])
+  }
+}
+
+/**
+ * Builds the record of one would-be send.
+ */
+export function makeCapture(opts: {
+  date: Date
+  device: Pick<Device, 'deviceId' | 'apiKey' | 'deviceToken'>
+  delivery: Delivery
+  loginId?: Uint8Array
+  message: SendableMessage
+}): Capture {
+  const { date, device, delivery, loginId, message } = opts
+  const capturedAt = date.toISOString()
+  const suffix = randomBytes(4).toString('hex')
+
+  return {
+    _id: `${capturedAt}-${device.deviceId}-${suffix}`,
+    capturedAt,
+    deviceId: device.deviceId,
+    loginId: loginId == null ? undefined : base64.stringify(loginId),
+    apiKey: device.apiKey,
+    hasToken: device.deviceToken != null && device.deviceToken !== '',
+    title: message.title ?? '',
+    body: message.body ?? '',
+    data: message.data ?? {},
+    isPriceChange: message.isPriceChange,
+    isMarketing: message.isMarketing,
+    outcome: delivery.send ? 'captured' : 'skipped',
+    reason: delivery.send ? undefined : delivery.reason
+  }
+}
+
+/**
+ * Writes a capture to the `push-captures` database.
+ */
+export async function saveCapture(
+  connections: DbConnections,
+  capture: Capture
+): Promise<void> {
+  const db = connections.couch.use(couchCapturesSetup.name)
+  await db.insert(wasCapture(capture))
+}

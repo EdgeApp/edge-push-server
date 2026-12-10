@@ -1,6 +1,6 @@
 import { AMQPClient } from '@cloudamqp/amqp-client'
 import { makeConfig } from 'cleaner-config'
-import { asNumber, asObject, asOptional, asString } from 'cleaners'
+import { asBoolean, asNumber, asObject, asOptional, asString } from 'cleaners'
 import nano from 'nano'
 
 import { DbConnections } from './db/dbConnections'
@@ -17,7 +17,11 @@ const asServerConfig = asObject({
   // Databases:
   amqpUri: asOptional(asString, 'amqp://username:password@localhost:5672'),
   couchUri: asOptional(asString, 'http://username:password@localhost:5984'),
-  currentCluster: asOptional(asString)
+  currentCluster: asOptional(asString),
+
+  // Record each would-be push in the `push-captures` database
+  // instead of sending it, for test environments:
+  captureOnly: asOptional(asBoolean, false)
 })
 
 export const serverConfig = makeConfig(

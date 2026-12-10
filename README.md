@@ -55,3 +55,14 @@ pm2 restart pm2.json
 ```
 
 Each deployment should come with its own version bump, changelog update, and git tag.
+
+## Capture-only
+
+Test environments can run every part of the server except delivery. Set `"captureOnly": true` in `pushServerConfig.json`:
+
+- `publishDaemon` handles each queued message as usual, finding the target device, or every device of the target login, and deciding whether that device should get the message.
+- Instead of sending, it writes one document per target device to the `push-captures` database. Firebase is never initialized, so no API key needs an `adminsdk`.
+- Each document records the device id, the login id (base64, when the message went to a login), the API key, whether the device has a token (`hasToken`; the token itself is never written), the title, body and data, the `isPriceChange` and `isMarketing` flags, and the `outcome`: `captured` for a would-be send, or `skipped` with a `reason` of `marketing-off`, `price-changes-off`, `no-api-key` or `no-token`.
+- `push-captures` has a Mango index on `loginId` and `deviceId`, and is only created in capture-only mode.
+
+Everything that queues messages (the HTTP routes, the daemons and the CLI) still publishes to RabbitMQ, so capture-only mode still needs a broker.

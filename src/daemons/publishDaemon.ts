@@ -3,24 +3,62 @@ import admin from 'firebase-admin'
 import { base64 } from 'rfc4648'
 
 import { getApiKeyByKey } from '../db/couchApiKeys'
+import { makeCapture, saveCapture } from '../db/couchCaptures'
 import {
   DeviceRow,
   getDeviceById,
   getDevicesByLoginId
 } from '../db/couchDevices'
 import { DbConnections } from '../db/dbConnections'
+import { serverConfig } from '../serverConfig'
+import { deliveryOf } from '../util/delivery'
 import { isUnregisteredToken } from '../util/firebaseErrors'
 import { logger } from '../util/logger'
 import { asRabbitMessage, SendableMessage } from '../util/pushSender'
 import { runDaemon } from './runDaemon'
 
-runDaemon(async tools => {
-  const { connections } = tools
+/**
+ * Sends a message to a single device.
+ */
+export type MessageSender = Pick<admin.messaging.Messaging, 'send'>
 
-  const consumer = await connections.queue.subscribe(
+/**
+ * Finds the Firebase sender for an API key, or `null` if it has none.
+ */
+export type GetSender = (
+  connections: DbConnections,
+  apiKey: string
+) => Promise<MessageSender | null>
+
+export interface PublishTools {
+  connections: DbConnections
+
+  /** Record each would-be send in `push-captures` instead of sending it. */
+  captureOnly: boolean
+
+  getSender: GetSender
+  now?: () => Date
+}
+
+if (require.main === module) {
+  runDaemon(async tools => {
+    const { connections } = tools
+    await consumeMessages({
+      connections,
+      captureOnly: serverConfig.captureOnly,
+      getSender
+    })
+  })
+}
+
+/**
+ * Handles queued messages until the channel closes.
+ */
+export async function consumeMessages(tools: PublishTools): Promise<void> {
+  const consumer = await tools.connections.queue.subscribe(
     { noAck: false },
     message => {
-      handleMessage(connections, message).catch(async error => {
+      handleMessage(tools, message).catch(async error => {
         const nackStatus = await message.nack(true).then(
           () => '',
           () => ', nack failed'
@@ -36,12 +74,13 @@ runDaemon(async tools => {
 
   // Will wait until we have an error, which closes the channel:
   await consumer.wait()
-})
+}
 
-async function handleMessage(
-  connections: DbConnections,
-  amqpMessage: AMQPMessage
+export async function handleMessage(
+  tools: PublishTools,
+  amqpMessage: Pick<AMQPMessage, 'ack' | 'bodyToString'>
 ): Promise<void> {
+  const { connections } = tools
   const { deviceId, loginId, message } = asRabbitMessage(
     amqpMessage.bodyToString() ?? '{}'
   )
@@ -50,13 +89,13 @@ async function handleMessage(
   if (deviceId != null) {
     logger.info(`Send to device: ${deviceId}`)
     const deviceRow = await getDeviceById(connections, deviceId, new Date())
-    await sendToDevice(connections, deviceRow, message)
+    await sendToDevice(tools, deviceRow, message)
   }
   if (loginId != null) {
     logger.info(`Send to login: ${base64.stringify(loginId)}`)
     const deviceRows = await getDevicesByLoginId(connections, loginId)
     for (const deviceRow of deviceRows) {
-      await sendToDevice(connections, deviceRow, message)
+      await sendToDevice(tools, deviceRow, message, loginId)
     }
   }
 
@@ -65,21 +104,33 @@ async function handleMessage(
 }
 
 async function sendToDevice(
-  connections: DbConnections,
+  tools: PublishTools,
   deviceRow: DeviceRow,
-  message: SendableMessage
+  message: SendableMessage,
+  loginId?: Uint8Array
 ): Promise<void> {
-  const { apiKey, deviceId, deviceToken, ignoreMarketing, ignorePriceChanges } =
-    deviceRow.device
+  const { captureOnly, connections, now = () => new Date() } = tools
+  const { device } = deviceRow
+  const { apiKey, deviceId, deviceToken } = device
+  const delivery = deliveryOf(device, message)
 
-  if (message.isMarketing && ignoreMarketing) return
-  if (message.isPriceChange && ignorePriceChanges) return
-  // Some devices register with an empty string for a token rather than none
-  // at all. Firebase rejects those with "Exactly one of topic, token or
-  // condition is required", so treat them as missing:
-  if (apiKey == null || deviceToken == null || deviceToken === '') return
+  // Record the decision instead of acting on it:
+  if (captureOnly) {
+    const capture = makeCapture({
+      date: now(),
+      device,
+      delivery,
+      loginId,
+      message
+    })
+    await saveCapture(connections, capture)
+    logger.info({ captureId: capture._id }, 'Captured push')
+    return
+  }
 
-  const sender = await getSender(connections, apiKey)
+  if (!delivery.send || apiKey == null || deviceToken == null) return
+
+  const sender = await tools.getSender(connections, apiKey)
   if (sender == null) return
 
   try {
@@ -107,10 +158,10 @@ async function sendToDevice(
 // Map apiKey's to message senders, or `null` if missing:
 const senders = new Map<string, admin.messaging.Messaging | null>()
 
-async function getSender(
+export async function getSender(
   connections: DbConnections,
   apiKey: string
-): Promise<admin.messaging.Messaging | null> {
+): Promise<MessageSender | null> {
   const cached = senders.get(apiKey)
   // Null is a valid cache hit:
   if (cached !== undefined) {

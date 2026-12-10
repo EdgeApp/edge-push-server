@@ -6,6 +6,7 @@ import {
 
 import { serverConfig } from '../serverConfig'
 import { couchApiKeysSetup } from './couchApiKeys'
+import { couchCapturesSetup } from './couchCaptures'
 import { couchDevicesSetup } from './couchDevices'
 import { couchEventsSetup } from './couchPushEvents'
 import { settingsSetup, syncedReplicators } from './couchSettings'
@@ -29,11 +30,26 @@ const usersSetup: DatabaseSetup = {
 // Setup routine
 // ---------------------------------------------------------------------------
 
+/**
+ * Lists the databases the server uses, after `push-settings`.
+ * A capture-only server also records its would-be pushes.
+ */
+export function databaseSetups(captureOnly: boolean): DatabaseSetup[] {
+  return [
+    couchApiKeysSetup,
+    couchDevicesSetup,
+    couchEventsSetup,
+    devicesSetup,
+    usersSetup,
+    ...(captureOnly ? [couchCapturesSetup] : [])
+  ]
+}
+
 export async function setupDatabases(
   connections: DbConnections,
   disableWatching: boolean = false
 ): Promise<void> {
-  const { currentCluster } = serverConfig
+  const { captureOnly, currentCluster } = serverConfig
   const options: SetupDatabaseOptions = {
     currentCluster,
     replicatorSetup: syncedReplicators,
@@ -41,11 +57,9 @@ export async function setupDatabases(
   }
 
   await setupDatabase(connections.couch, settingsSetup, options)
-  await Promise.all([
-    setupDatabase(connections.couch, couchApiKeysSetup, options),
-    setupDatabase(connections.couch, couchDevicesSetup, options),
-    setupDatabase(connections.couch, couchEventsSetup, options),
-    setupDatabase(connections.couch, devicesSetup, options),
-    setupDatabase(connections.couch, usersSetup, options)
-  ])
+  await Promise.all(
+    databaseSetups(captureOnly).map(
+      async setup => await setupDatabase(connections.couch, setup, options)
+    )
+  )
 }

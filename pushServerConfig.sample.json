@@ -3,5 +3,6 @@
   "listenPort": 8008,
   "amqpUri": "amqp://username:password@localhost:5672",
   "couchUri": "http://username:password@localhost:5984",
-  "currentCluster": ""
+  "currentCluster": "",
+  "captureOnly": false
 }
