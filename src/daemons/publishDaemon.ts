@@ -94,8 +94,18 @@ export async function handleMessage(
   if (loginId != null) {
     logger.info(`Send to login: ${base64.stringify(loginId)}`)
     const deviceRows = await getDevicesByLoginId(connections, loginId)
-    for (const deviceRow of deviceRows) {
-      await sendToDevice(tools, deviceRow, message, loginId)
+    if (tools.captureOnly) {
+      // Write the login's captures at once rather than one after another:
+      await Promise.all(
+        deviceRows.map(
+          async deviceRow =>
+            await sendToDevice(tools, deviceRow, message, loginId)
+        )
+      )
+    } else {
+      for (const deviceRow of deviceRows) {
+        await sendToDevice(tools, deviceRow, message, loginId)
+      }
     }
   }
 

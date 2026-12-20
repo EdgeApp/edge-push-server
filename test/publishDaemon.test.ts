@@ -142,6 +142,11 @@ const probeDevice: FakeDevice = {
   loginIds: ['AAEC']
 }
 
+/** Captures written concurrently land in any order. */
+function byDeviceId(captures: Capture[]): Capture[] {
+  return [...captures].sort((a, b) => a.deviceId.localeCompare(b.deviceId))
+}
+
 const throwingSender = async (): Promise<MessageSender | null> => {
   throw new Error('Firebase must not be reached in capture mode')
 }
@@ -195,7 +200,7 @@ describe('publishDaemon handleMessage', function () {
       await handleMessage(captureTools(connections), queued)
 
       expect(
-        captures.map(capture => [
+        byDeviceId(captures).map(capture => [
           capture.deviceId,
           capture.loginId,
           capture.outcome,
@@ -205,6 +210,41 @@ describe('publishDaemon handleMessage', function () {
         ['e2e-probe-device', 'AAEC', 'captured', undefined],
         ['e2e-probe-device-2', 'AAEC', 'skipped', 'no-token']
       ])
+    })
+
+    it("writes a login's captures concurrently", async function () {
+      const { connections, captures } = makeFakeCouch([
+        probeDevice,
+        { ...probeDevice, _id: 'e2e-probe-device-2' },
+        { ...probeDevice, _id: 'e2e-probe-device-3' }
+      ])
+      // Each write waits until all three have started, so serial writes
+      // would never finish:
+      const capturesDb: any = connections.couch.use('push-captures')
+      const realInsert = capturesDb.insert
+      let started = 0
+      let allStarted = (): void => {}
+      const allStartedPromise = new Promise<void>(resolve => {
+        allStarted = resolve
+      })
+      capturesDb.insert = async (doc: unknown) => {
+        if (++started === 3) allStarted()
+        await allStartedPromise
+        return realInsert(doc)
+      }
+      const queued = makeQueueMessage({ loginId: 'AAEC', message })
+
+      await Promise.race([
+        handleMessage(captureTools(connections), queued),
+        new Promise((resolve, reject) =>
+          setTimeout(() => reject(new Error('writes ran serially')), 1000)
+        )
+      ])
+
+      expect(queued.acked()).equals(true)
+      expect(byDeviceId(captures).map(capture => capture.deviceId)).deep.equals(
+        ['e2e-probe-device', 'e2e-probe-device-2', 'e2e-probe-device-3']
+      )
     })
 
     it('logs a capture that cannot be written, and still acks the message', async function () {
@@ -363,6 +403,36 @@ describe('publishDaemon handleMessage', function () {
           data: {}
         }
       ])
+      expect(captures).has.length(0)
+    })
+
+    it('sends to each device of a login in turn', async function () {
+      const { connections, captures } = makeFakeCouch([
+        probeDevice,
+        {
+          ...probeDevice,
+          _id: 'e2e-probe-device-2',
+          deviceToken: 'probe-token-2'
+        },
+        { ...probeDevice, _id: 'e2e-other-device', loginIds: ['AQID'] }
+      ])
+      const sent: string[] = []
+      const tools: PublishTools = {
+        connections,
+        captureOnly: false,
+        getSender: async () => ({
+          async send(payload) {
+            sent.push((payload as { token: string }).token)
+            return 'message-id'
+          }
+        })
+      }
+      const queued = makeQueueMessage({ loginId: 'AAEC', message })
+
+      await handleMessage(tools, queued)
+
+      expect(queued.acked()).equals(true)
+      expect(sent).deep.equals(['probe-token', 'probe-token-2'])
       expect(captures).has.length(0)
     })
 
