@@ -40,13 +40,16 @@ interface FakeDevice {
   loginIds?: string[]
 }
 
+/** The api key the fake devices use, with no Firebase credentials. */
+const demoApiKeys = { 'demo-api-key': { appId: 'demo', admin: false } }
+
 /**
  * A fake CouchDB holding devices and api keys,
  * which records every capture and device write.
  */
 function makeFakeCouch(
   devices: FakeDevice[],
-  apiKeys: { [key: string]: unknown } = {}
+  apiKeys: { [key: string]: unknown } = demoApiKeys
 ): {
   connections: DbConnections
   captures: Capture[]
@@ -277,6 +280,39 @@ describe('publishDaemon handleMessage', function () {
         outcome: 'skipped',
         reason: 'no-token'
       })
+    })
+
+    it('records a device whose api key has no row as having no api key', async function () {
+      const { connections, captures } = makeFakeCouch(
+        [
+          probeDevice,
+          { ...probeDevice, _id: 'e2e-typo-device', apiKey: 'demo-api-kye' }
+        ],
+        { 'demo-api-key': demoApiKeys['demo-api-key'] }
+      )
+
+      await handleMessage(
+        captureTools(connections),
+        makeQueueMessage({ deviceId: 'e2e-typo-device', message })
+      )
+      await handleMessage(
+        captureTools(connections),
+        makeQueueMessage({ deviceId: 'e2e-probe-device', message })
+      )
+
+      expect(
+        captures.map(capture => [
+          capture.deviceId,
+          capture.apiKey,
+          capture.hasToken,
+          capture.outcome,
+          capture.reason
+        ])
+      ).deep.equals([
+        ['e2e-typo-device', 'demo-api-kye', true, 'skipped', 'no-api-key'],
+        // A row without Firebase credentials is enough:
+        ['e2e-probe-device', 'demo-api-key', true, 'captured', undefined]
+      ])
     })
 
     it('records an unknown device as having no api key', async function () {

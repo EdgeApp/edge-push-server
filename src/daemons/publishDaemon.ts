@@ -11,7 +11,7 @@ import {
 } from '../db/couchDevices'
 import { DbConnections } from '../db/dbConnections'
 import { serverConfig } from '../serverConfig'
-import { deliveryOf } from '../util/delivery'
+import { Delivery, deliveryOf } from '../util/delivery'
 import { isUnregisteredToken } from '../util/firebaseErrors'
 import { logger } from '../util/logger'
 import { asRabbitMessage, SendableMessage } from '../util/pushSender'
@@ -119,7 +119,7 @@ async function sendToDevice(
     const capture = makeCapture({
       date: now(),
       device,
-      delivery,
+      delivery: await withApiKeyRow(connections, delivery),
       loginId,
       message
     })
@@ -163,6 +163,21 @@ async function sendToDevice(
       logger.info({ deviceId, error: String(error) }, 'Unknown error')
     }
   }
+}
+
+/**
+ * Production drops a push whose API key has no row in `db_api_keys`, since
+ * `getSender` finds no sender for it, so capture mode records that as a skip.
+ * It does not read the key's `adminsdk`, so no row needs Firebase credentials.
+ */
+async function withApiKeyRow(
+  connections: DbConnections,
+  delivery: Delivery
+): Promise<Delivery> {
+  if (!delivery.send) return delivery
+  const apiKeyRow = await getApiKeyByKey(connections, delivery.apiKey)
+  if (apiKeyRow == null) return { send: false, reason: 'no-api-key' }
+  return delivery
 }
 
 // Map apiKey's to message senders, or `null` if missing:
