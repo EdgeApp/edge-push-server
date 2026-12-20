@@ -139,6 +139,161 @@ describe('getLinkProblem', function () {
     )
   })
 
+  describe('survey links', function () {
+    const survey = 'https://1zvfhgkjjfy.typeform.com/to/LehMeyre'
+    const surveyLink = (uri: string, title: string = 'Survey'): string =>
+      `edge://scene/webView?title=${encodeURIComponent(title)}` +
+      `&uri=${encodeURIComponent(uri)}`
+
+    it('allows a form on the survey host', function () {
+      const encoded = encodeURIComponent(`${survey}?channel=push`)
+      const allowed = [
+        surveyLink(survey),
+        surveyLink(`${survey}?channel=push`),
+        surveyLink(`${survey}#channel=push`),
+        surveyLink(`${survey}?channel=push&wave=jan-2027#lang=en`),
+        surveyLink(survey, "How's Edge? Tell us: 2 questions!"),
+        surveyLink(survey, 'Encuesta rápida'),
+        `edge://scene/webView?title=Quick+survey&uri=${encoded}`,
+        `edge://scene/webView?uri=${encoded}&title=Quick%20survey`,
+        `edge://scene/webView?title=Survey&uri=${survey}`,
+        `https://deep.edge.app/scene/webView?title=Survey&uri=${encoded}`,
+        `https://deep.edge.app/scene/webView?af=promo&title=Survey&uri=${encoded}`
+      ]
+      for (const url of allowed) {
+        expect(getLinkProblem(url), url).equals(undefined)
+      }
+    })
+
+    it('refuses every other host', function () {
+      const hosts = [
+        'evil.example',
+        'typeform.com',
+        'www.typeform.com',
+        'other.typeform.com',
+        '1zvfhgkjjfy.typeform.com.evil.example',
+        'evil1zvfhgkjjfy.typeform.com',
+        '1ZVFHGKJJFY.typeform.com',
+        '1zvfhgkjjfy.typeform.com.',
+        '1zvfhgkjjfy.typeform.com:8443',
+        'user:pass@1zvfhgkjjfy.typeform.com',
+        '1zvfhgkjjfy.typeform.com@evil.example',
+        '1zvfhgkjjfy.typeform.com\\@evil.example',
+        ''
+      ]
+      for (const host of hosts) {
+        const url = surveyLink(`https://${host}/to/LehMeyre`)
+        expect(getLinkProblem(url), url).contains(`may not open "${host}"`)
+      }
+    })
+
+    it('refuses every scheme but https', function () {
+      const uris = [
+        survey.replace('https:', 'http:'),
+        survey.replace('https:', 'HTTPS:'),
+        survey.replace('https:', ''),
+        'javascript:alert(1)',
+        'javascript://1zvfhgkjjfy.typeform.com/to/LehMeyre',
+        'data:text/html,hi',
+        'file:///etc/hosts',
+        ` ${survey}`,
+        ''
+      ]
+      for (const uri of uris) {
+        expect(getLinkProblem(surveyLink(uri)), uri).contains('https://')
+        expect(getLinkProblem(surveyLink(uri)), uri).contains('need a uri')
+      }
+      expect(getLinkProblem('edge://scene/webView?title=Survey')).contains(
+        'need a uri'
+      )
+    })
+
+    it('refuses anything after the host but a form and plain hidden fields', function () {
+      const uris = [
+        'https://1zvfhgkjjfy.typeform.com',
+        'https://1zvfhgkjjfy.typeform.com/',
+        'https://1zvfhgkjjfy.typeform.com/to/',
+        'https://1zvfhgkjjfy.typeform.com/to/../login',
+        `${survey}/extra`,
+        `${survey}?next=https://evil.example`,
+        `${survey}?channel=%70ush`,
+        `${survey}?channel=a b`,
+        `${survey}?channel=push\n`,
+        `${survey}?channel="push"`
+      ]
+      for (const uri of uris) {
+        expect(getLinkProblem(surveyLink(uri)), uri).contains('/to/<form id>')
+      }
+    })
+
+    it('refuses a missing or irregular title', function () {
+      for (const title of [
+        '',
+        ' ',
+        '-Survey',
+        '<b>Survey',
+        'A\nB',
+        'A\u202eB'
+      ]) {
+        const url = surveyLink(survey, title)
+        expect(getLinkProblem(url), url).contains('need a title')
+      }
+      expect(getLinkProblem(`edge://scene/webView?uri=${survey}`)).contains(
+        'need a title'
+      )
+      expect(getLinkProblem('edge://scene/webView')).contains('need a title')
+    })
+
+    it('refuses other, repeated and badly encoded parameters', function () {
+      const link = surveyLink(survey)
+      expect(getLinkProblem(`${link}&walletId=abc`)).contains('"walletId"')
+      expect(getLinkProblem(`${link}&uri=${survey}`)).contains('repeated')
+      expect(getLinkProblem(`${link}&title=Other`)).contains('repeated')
+      expect(getLinkProblem('edge://scene/webView?title=100%&uri=x')).contains(
+        'percent-encoding'
+      )
+      expect(getLinkProblem(`${link}&af=promo`)).contains(
+        'https://deep.edge.app/'
+      )
+    })
+
+    it('asks for encoding when the address or title is pasted raw', function () {
+      const raw = [
+        `edge://scene/webView?title=Survey&uri=${survey}?channel=push`,
+        `edge://scene/webView?title=Survey&uri=${survey}#channel=push`,
+        `edge://scene/webView?title=Happy?&uri=${survey}`
+      ]
+      for (const url of raw) {
+        expect(getLinkProblem(url), url).contains('Percent-encode')
+      }
+    })
+
+    it('applies the length limit to the link as typed', function () {
+      const base = surveyLink(`${survey}?channel=`)
+      const longest = base + 'x'.repeat(1024 - base.length)
+      expect(getLinkProblem(longest)).equals(undefined)
+      expect(getLinkProblem(longest + 'x')).contains('longer than')
+    })
+
+    it('opens no other scene with the same parameters', function () {
+      const query = surveyLink(survey).split('?')[1]
+      for (const path of [
+        'scene/send2',
+        'scene/webview',
+        'scene/webView/x',
+        'scene/pluginView'
+      ]) {
+        const problem = getLinkProblem(`edge://${path}?${query}`)
+        expect(problem, path).contains('scene/earnScene and scene/webView')
+      }
+      expect(getLinkProblem(`edge://scene/earnScene?${query}`)).contains(
+        '"title"'
+      )
+      expect(getLinkProblem(`edge://exchange/swap?${query}`)).a('string')
+      expect(getLinkProblem(`edge://plugin/moonpay?${query}`)).a('string')
+    })
+  })
+
   it('names the allowed kinds when it refuses an unknown one', function () {
     const problem = getLinkProblem('edge://wc?uri=x')
     expect(problem).contains('"wc"')
