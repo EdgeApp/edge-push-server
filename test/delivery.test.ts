@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { deliveryOf } from '../src/util/delivery'
+import { deliveryOf, hasToken } from '../src/util/delivery'
 
 const device = {
   apiKey: 'demo-api-key',
@@ -78,5 +78,13 @@ describe('deliveryOf', function () {
     expect(
       deliveryOf({ ...nothing, apiKey: 'demo-api-key' }, plain)
     ).deep.equals({ send: false, reason: 'no-token' })
+  })
+})
+
+describe('hasToken', function () {
+  it('counts a missing or empty token as none', function () {
+    expect(hasToken({ deviceToken: 'probe-token' })).equals(true)
+    expect(hasToken({ deviceToken: undefined })).equals(false)
+    expect(hasToken({ deviceToken: '' })).equals(false)
   })
 })

@@ -11,7 +11,7 @@ import { DatabaseSetup, makeMangoIndex } from 'edge-server-tools'
 import { base64 } from 'rfc4648'
 
 import { Device } from '../types/pushTypes'
-import { Delivery } from '../util/delivery'
+import { Delivery, hasToken } from '../util/delivery'
 import { SendableMessage } from '../util/pushSender'
 import { DbConnections } from './dbConnections'
 
@@ -69,7 +69,7 @@ export function makeCapture(opts: {
     deviceId: device.deviceId,
     loginId: loginId == null ? undefined : base64.stringify(loginId),
     apiKey: device.apiKey,
-    hasToken: device.deviceToken != null && device.deviceToken !== '',
+    hasToken: hasToken(device),
     title: message.title ?? '',
     body: message.body ?? '',
     data: message.data ?? {},
