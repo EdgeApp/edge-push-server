@@ -7,7 +7,11 @@ import {
   uncleaner
 } from 'cleaners'
 import { randomBytes } from 'crypto'
-import { DatabaseSetup, makeMangoIndex } from 'edge-server-tools'
+import {
+  asMaybeConflictError,
+  DatabaseSetup,
+  makeMangoIndex
+} from 'edge-server-tools'
 import { base64 } from 'rfc4648'
 
 import { Device } from '../types/pushTypes'
@@ -21,6 +25,7 @@ import { DbConnections } from './dbConnections'
  */
 export const asCapture = asObject({
   _id: asString,
+  messageId: asOptional(asString),
   capturedAt: asString,
   deviceId: asString,
   loginId: asOptional(asString),
@@ -50,7 +55,9 @@ export const couchCapturesSetup: DatabaseSetup = {
 }
 
 /**
- * Builds the record of one would-be send.
+ * Builds the record of one would-be send. With the queued message's id, the
+ * capture's id is the message id and device id, the same on every delivery
+ * of that message. Without one, it is the time, device id and random bytes.
  */
 export function makeCapture(opts: {
   date: Date
@@ -58,13 +65,17 @@ export function makeCapture(opts: {
   delivery: Delivery
   loginId?: Uint8Array
   message: SendableMessage
+  messageId?: string
 }): Capture {
-  const { date, device, delivery, loginId, message } = opts
+  const { date, device, delivery, loginId, message, messageId } = opts
   const capturedAt = date.toISOString()
-  const suffix = randomBytes(4).toString('hex')
 
   return {
-    _id: `${capturedAt}-${device.deviceId}-${suffix}`,
+    _id:
+      messageId != null
+        ? `${messageId}-${device.deviceId}`
+        : `${capturedAt}-${device.deviceId}-${randomBytes(4).toString('hex')}`,
+    messageId,
     capturedAt,
     deviceId: device.deviceId,
     loginId: loginId == null ? undefined : base64.stringify(loginId),
@@ -81,12 +92,17 @@ export function makeCapture(opts: {
 }
 
 /**
- * Writes a capture to the `push-captures` database.
+ * Writes a capture to the `push-captures` database. A capture whose id is
+ * already there was written by an earlier delivery of the same message, so
+ * it is left as it is.
  */
 export async function saveCapture(
   connections: DbConnections,
   capture: Capture
 ): Promise<void> {
   const db = connections.couch.use(couchCapturesSetup.name)
-  await db.insert(wasCapture(capture))
+  await db.insert(wasCapture(capture)).catch(error => {
+    if (asMaybeConflictError(error) != null) return
+    throw error
+  })
 }

@@ -109,6 +109,54 @@ describe('couchCaptures', function () {
     expect(ids.size).equals(100)
   })
 
+  it('keys a capture by message id and device when the message has an id', function () {
+    const capture = makeCapture({
+      date,
+      device,
+      delivery: send,
+      message,
+      messageId: 'msg-1'
+    })
+    expect(capture._id).equals('msg-1-e2e-probe-device')
+    expect(capture.messageId).equals('msg-1')
+    expect(
+      asCapture(JSON.parse(JSON.stringify(wasCapture(capture))))
+    ).deep.equals(capture)
+  })
+
+  it('leaves a capture already written, and fails on any other error', async function () {
+    let failure: unknown = Object.assign(new Error('conflict'), {
+      error: 'conflict',
+      statusCode: 409
+    })
+    const connections: any = {
+      couch: {
+        use: () => ({
+          async insert() {
+            throw failure
+          }
+        })
+      }
+    }
+    const capture = makeCapture({
+      date,
+      device,
+      delivery: send,
+      message,
+      messageId: 'msg-1'
+    })
+    await saveCapture(connections as DbConnections, capture)
+
+    failure = new Error('no database')
+    let error: unknown
+    await saveCapture(connections as DbConnections, capture).catch(
+      (e: unknown) => {
+        error = e
+      }
+    )
+    expect(String(error)).equals('Error: no database')
+  })
+
   it('saves a capture into push-captures', async function () {
     const inserted: Array<{ name: string; doc: unknown }> = []
     const connections: any = {

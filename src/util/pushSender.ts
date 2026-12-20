@@ -1,3 +1,4 @@
+import { AMQPProperties } from '@cloudamqp/amqp-client'
 import {
   asBoolean,
   asJSON,
@@ -6,8 +7,10 @@ import {
   asString,
   uncleaner
 } from 'cleaners'
+import { randomUUID } from 'crypto'
 
 import { DbConnections } from '../db/dbConnections'
+import { serverConfig } from '../serverConfig'
 import { asBase64, asPushMessage } from '../types/pushCleaners'
 import { Device, PushEvent, PushMessage } from '../types/pushTypes'
 
@@ -67,6 +70,14 @@ export function makePushSender(connections: DbConnections): PushSender {
   // Persistent delivery:
   const deliveryMode = 2
 
+  // A capture-only server also tags each message with an id, so
+  // publishDaemon can key its captures by message and device and retry a
+  // failed write without duplicates:
+  const publishOptions = (priority?: number): AMQPProperties =>
+    serverConfig.captureOnly
+      ? { deliveryMode, priority, messageId: randomUUID() }
+      : { deliveryMode, priority }
+
   async function sendToEvent(
     event: PushEvent,
     message: SendableMessage,
@@ -79,7 +90,7 @@ export function makePushSender(connections: DbConnections): PushSender {
         loginId,
         message
       }),
-      { deliveryMode, priority }
+      publishOptions(priority)
     )
   }
 
@@ -94,7 +105,7 @@ export function makePushSender(connections: DbConnections): PushSender {
         loginId,
         message
       }),
-      { deliveryMode, priority }
+      publishOptions(priority)
     )
   }
 
@@ -109,7 +120,7 @@ export function makePushSender(connections: DbConnections): PushSender {
         loginId: undefined,
         message
       }),
-      { deliveryMode, priority }
+      publishOptions(priority)
     )
   }
 

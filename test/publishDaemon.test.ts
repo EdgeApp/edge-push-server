@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { generateKeyPairSync } from 'crypto'
 import admin from 'firebase-admin'
-import { after, before, describe, it } from 'mocha'
+import { after, afterEach, before, describe, it } from 'mocha'
 
 import {
   consumeMessages,
@@ -12,7 +12,9 @@ import {
 } from '../src/daemons/publishDaemon'
 import { asCapture, Capture } from '../src/db/couchCaptures'
 import { DbConnections } from '../src/db/dbConnections'
+import { serverConfig } from '../src/serverConfig'
 import { logger } from '../src/util/logger'
+import { makePushSender } from '../src/util/pushSender'
 
 const date = new Date('2026-01-01T00:00:00.000Z')
 
@@ -94,7 +96,14 @@ function makeFakeCouch(
     },
     'push-captures': {
       async insert(doc: unknown) {
-        captures.push(asCapture(doc))
+        const capture = asCapture(doc)
+        if (captures.some(old => old._id === capture._id)) {
+          throw Object.assign(new Error('conflict'), {
+            error: 'conflict',
+            statusCode: 409
+          })
+        }
+        captures.push(capture)
         return { ok: true }
       }
     },
@@ -111,11 +120,15 @@ function makeFakeCouch(
   return { connections, captures, deviceWrites }
 }
 
-/** A fake RabbitMQ message. */
-function makeQueueMessage(body: object): {
+/** A fake RabbitMQ message, with the id a capture-only publisher gives it. */
+function makeQueueMessage(
+  body: object,
+  messageId?: string
+): {
   acked: () => boolean
   ack: () => Promise<void>
   bodyToString: () => string
+  properties: { messageId?: string }
 } {
   let acked = false
   return {
@@ -123,7 +136,8 @@ function makeQueueMessage(body: object): {
     async ack() {
       acked = true
     },
-    bodyToString: () => JSON.stringify(body)
+    bodyToString: () => JSON.stringify(body),
+    properties: { messageId }
   }
 }
 
@@ -247,7 +261,105 @@ describe('publishDaemon handleMessage', function () {
       )
     })
 
-    it('logs a capture that cannot be written, and still acks the message', async function () {
+    it('keys each capture by message id and device', async function () {
+      const { connections, captures } = makeFakeCouch([
+        probeDevice,
+        { ...probeDevice, _id: 'e2e-probe-device-2' }
+      ])
+      const queued = makeQueueMessage({ loginId: 'AAEC', message }, 'msg-1')
+
+      await handleMessage(captureTools(connections), queued)
+      // A redelivery finds every capture written, and writes no duplicate:
+      await handleMessage(captureTools(connections), queued)
+
+      expect(
+        byDeviceId(captures).map(capture => [capture._id, capture.messageId])
+      ).deep.equals([
+        ['msg-1-e2e-probe-device', 'msg-1'],
+        ['msg-1-e2e-probe-device-2', 'msg-1']
+      ])
+    })
+
+    it('fails a message with an id when a capture cannot be written, so it is retried', async function () {
+      const { connections, captures } = makeFakeCouch([
+        probeDevice,
+        { ...probeDevice, _id: 'e2e-probe-device-2' }
+      ])
+      const capturesDb: any = connections.couch.use('push-captures')
+      const realInsert = capturesDb.insert
+      let down = true
+      capturesDb.insert = async (doc: { deviceId: string }) => {
+        if (down && doc.deviceId === 'e2e-probe-device') {
+          throw new Error('no database')
+        }
+        return realInsert(doc)
+      }
+      const errors: unknown[] = []
+      const realError = logger.error
+      logger.error = ((details: unknown) => {
+        errors.push(details)
+      }) as typeof logger.error
+      const first = makeQueueMessage({ loginId: 'AAEC', message }, 'msg-2')
+
+      let failure: unknown
+      try {
+        await handleMessage(captureTools(connections), first).catch(
+          (error: unknown) => {
+            failure = error
+          }
+        )
+      } finally {
+        logger.error = realError
+      }
+
+      expect(String(failure)).equals('Error: no database')
+      expect(first.acked()).equals(false)
+      expect(captures.map(capture => capture.deviceId)).deep.equals([
+        'e2e-probe-device-2'
+      ])
+      expect(errors).has.length(1)
+      expect(errors[0]).deep.include({
+        deviceId: 'e2e-probe-device',
+        messageId: 'msg-2',
+        error: 'Error: no database'
+      })
+
+      // The queue redelivers it once the database is back:
+      down = false
+      const again = makeQueueMessage({ loginId: 'AAEC', message }, 'msg-2')
+      await handleMessage(captureTools(connections), again)
+
+      expect(again.acked()).equals(true)
+      expect(byDeviceId(captures).map(capture => capture._id)).deep.equals([
+        'msg-2-e2e-probe-device',
+        'msg-2-e2e-probe-device-2'
+      ])
+    })
+
+    it('fails a message with an id sent to one device when its capture cannot be written', async function () {
+      const { connections, captures } = makeFakeCouch([probeDevice])
+      const capturesDb: any = connections.couch.use('push-captures')
+      capturesDb.insert = async () => {
+        throw new Error('no database')
+      }
+      const queued = makeQueueMessage(
+        { deviceId: 'e2e-probe-device', message },
+        'msg-3'
+      )
+
+      let failure: unknown
+      await handleMessage(captureTools(connections), queued).catch(
+        (error: unknown) => {
+          failure = error
+        }
+      )
+
+      expect(String(failure)).equals('Error: no database')
+      expect(queued.acked()).equals(false)
+      expect(captures).has.length(0)
+    })
+
+    it('without a message id, logs a capture that cannot be written, and still acks the message', async function () {
       const { connections, captures } = makeFakeCouch([
         probeDevice,
         {
@@ -526,6 +638,7 @@ describe('publishDaemon consumeMessages', function () {
     function queueMessage(body: string, nackWorks: boolean): object {
       return {
         bodyToString: () => body,
+        properties: {},
         async ack() {},
         async nack(requeue: boolean) {
           expect(requeue).equals(true)
@@ -564,6 +677,58 @@ describe('publishDaemon consumeMessages', function () {
 
     expect(captures).has.length(1)
     expect(nacks).deep.equals(['not json', '{}'])
+  })
+})
+
+describe('makePushSender message ids', function () {
+  const published: Array<{ body: string; options: object }> = []
+  const connections: any = {
+    queue: {
+      async publish(body: string, options: object) {
+        published.push({ body, options })
+      }
+    }
+  }
+  const device: any = { deviceId: 'e2e-probe-device' }
+  const realCaptureOnly = serverConfig.captureOnly
+  afterEach(function () {
+    serverConfig.captureOnly = realCaptureOnly
+    published.length = 0
+  })
+
+  it('publishes exactly as before outside capture mode', async function () {
+    serverConfig.captureOnly = false
+    const sender = makePushSender(connections)
+    await sender.sendToDevice(device, message)
+    await sender.sendToLogin(Uint8Array.from([0, 1, 2]), message, 3)
+    await sender.sendToEvent(
+      { deviceId: 'e2e-probe-device', loginId: undefined } as any,
+      message
+    )
+
+    expect(published.map(({ options }) => options)).deep.equals([
+      { deliveryMode: 2, priority: undefined },
+      { deliveryMode: 2, priority: 3 },
+      { deliveryMode: 2, priority: undefined }
+    ])
+  })
+
+  it('gives each message its own id in capture mode', async function () {
+    serverConfig.captureOnly = true
+    const sender = makePushSender(connections)
+    await sender.sendToDevice(device, message)
+    await sender.sendToLogin(Uint8Array.from([0, 1, 2]), message, 3)
+    await sender.sendToEvent(
+      { deviceId: 'e2e-probe-device', loginId: undefined } as any,
+      message
+    )
+
+    const ids = published.map(
+      ({ options }) => (options as { messageId: string }).messageId
+    )
+    expect(new Set(ids).size).equals(3)
+    for (const id of ids) expect(id).matches(/^[0-9a-f-]{36}$/)
+    expect(published[1].options).deep.include({ deliveryMode: 2, priority: 3 })
   })
 })
 

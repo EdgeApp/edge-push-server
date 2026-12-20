@@ -78,30 +78,39 @@ export async function consumeMessages(tools: PublishTools): Promise<void> {
 
 export async function handleMessage(
   tools: PublishTools,
-  amqpMessage: Pick<AMQPMessage, 'ack' | 'bodyToString'>
+  amqpMessage: Pick<AMQPMessage, 'ack' | 'bodyToString' | 'properties'>
 ): Promise<void> {
   const { connections } = tools
   const { deviceId, loginId, message } = asRabbitMessage(
     amqpMessage.bodyToString() ?? '{}'
   )
+  // A capture-only publisher gives each message an id (see makePushSender):
+  const messageId = tools.captureOnly
+    ? amqpMessage.properties.messageId
+    : undefined
 
   // Send it where it needs to go:
   if (deviceId != null) {
     logger.info(`Send to device: ${deviceId}`)
     const deviceRow = await getDeviceById(connections, deviceId, new Date())
-    await sendToDevice(tools, deviceRow, message)
+    await sendToDevice(tools, deviceRow, message, undefined, messageId)
   }
   if (loginId != null) {
     logger.info(`Send to login: ${base64.stringify(loginId)}`)
     const deviceRows = await getDevicesByLoginId(connections, loginId)
     if (tools.captureOnly) {
-      // Write the login's captures at once rather than one after another:
-      await Promise.all(
+      // Write the login's captures at once rather than one after another,
+      // and let every write finish before failing, so a retry finds the
+      // written ones in place:
+      const results = await Promise.allSettled(
         deviceRows.map(
           async deviceRow =>
-            await sendToDevice(tools, deviceRow, message, loginId)
+            await sendToDevice(tools, deviceRow, message, loginId, messageId)
         )
       )
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason
+      }
     } else {
       for (const deviceRow of deviceRows) {
         await sendToDevice(tools, deviceRow, message, loginId)
@@ -117,7 +126,8 @@ async function sendToDevice(
   tools: PublishTools,
   deviceRow: DeviceRow,
   message: SendableMessage,
-  loginId?: Uint8Array
+  loginId?: Uint8Array,
+  messageId?: string
 ): Promise<void> {
   const { captureOnly, connections, now = () => new Date() } = tools
   const { device } = deviceRow
@@ -126,23 +136,26 @@ async function sendToDevice(
 
   // Record the decision instead of acting on it:
   if (captureOnly) {
-    const capture = makeCapture({
-      date: now(),
-      device,
-      delivery: await withApiKeyRow(connections, delivery),
-      loginId,
-      message
-    })
-    // A failed write is logged for its device, as a failed send is below,
-    // so the message is still acked and never redelivered into duplicates:
     try {
+      const capture = makeCapture({
+        date: now(),
+        device,
+        delivery: await withApiKeyRow(connections, delivery),
+        loginId,
+        message,
+        messageId
+      })
       await saveCapture(connections, capture)
       logger.info({ captureId: capture._id }, 'Captured push')
     } catch (error) {
       logger.error(
-        { captureId: capture._id, deviceId, error: String(error) },
+        { deviceId, messageId, error: String(error) },
         'Capture failed'
       )
+      // With a message id the capture's id is the same on every delivery, so
+      // fail the message and let the queue redeliver it. Without one, a
+      // retry would duplicate the captures already written, so log and go on:
+      if (messageId != null) throw error
     }
     return
   }
