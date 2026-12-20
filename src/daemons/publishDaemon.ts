@@ -111,7 +111,7 @@ async function sendToDevice(
 ): Promise<void> {
   const { captureOnly, connections, now = () => new Date() } = tools
   const { device } = deviceRow
-  const { apiKey, deviceId, deviceToken } = device
+  const { deviceId } = device
   const delivery = deliveryOf(device, message)
 
   // Record the decision instead of acting on it:
@@ -137,7 +137,8 @@ async function sendToDevice(
     return
   }
 
-  if (!delivery.send || apiKey == null || deviceToken == null) return
+  if (!delivery.send) return
+  const { apiKey, deviceToken } = delivery
 
   const sender = await tools.getSender(connections, apiKey)
   if (sender == null) return

@@ -10,8 +10,11 @@ export type DeliverySkipReason =
   | 'no-api-key'
   | 'no-token'
 
+/**
+ * A send carries the device's API key and token, which it has checked.
+ */
 export type Delivery =
-  | { send: true }
+  | { send: true; apiKey: string; deviceToken: string }
   | { send: false; reason: DeliverySkipReason }
 
 /**
@@ -48,5 +51,5 @@ export function deliveryOf(
   }
   if (apiKey == null) return { send: false, reason: 'no-api-key' }
   if (!hasToken(device)) return { send: false, reason: 'no-token' }
-  return { send: true }
+  return { send: true, apiKey, deviceToken: device.deviceToken }
 }

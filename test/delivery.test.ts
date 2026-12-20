@@ -10,10 +10,15 @@ const device = {
   ignorePriceChanges: false
 }
 const plain = { isMarketing: false, isPriceChange: false }
+const sent = {
+  send: true,
+  apiKey: 'demo-api-key',
+  deviceToken: 'probe-token'
+}
 
 describe('deliveryOf', function () {
   it('sends to a device with a key and a token', function () {
-    expect(deliveryOf(device, plain)).deep.equals({ send: true })
+    expect(deliveryOf(device, plain)).deep.equals(sent)
   })
 
   it('skips marketing for a device that ignores it', function () {
@@ -25,7 +30,7 @@ describe('deliveryOf', function () {
     ).deep.equals({ send: false, reason: 'marketing-off' })
     // Other messages still go:
     expect(deliveryOf({ ...device, ignoreMarketing: true }, plain)).deep.equals(
-      { send: true }
+      sent
     )
   })
 

@@ -17,6 +17,11 @@ const device = {
   apiKey: 'demo-api-key',
   deviceToken: 'probe-token'
 }
+const send = {
+  send: true,
+  apiKey: 'demo-api-key',
+  deviceToken: 'probe-token'
+} as const
 const message = {
   title: 'E2 probe',
   body: 'captured',
@@ -30,7 +35,7 @@ describe('couchCaptures', function () {
     const capture = makeCapture({
       date,
       device,
-      delivery: { send: true },
+      delivery: send,
       loginId: Uint8Array.from([0, 1, 2]),
       message
     })
@@ -81,7 +86,7 @@ describe('couchCaptures', function () {
     const capture = makeCapture({
       date,
       device,
-      delivery: { send: true },
+      delivery: send,
       message
     })
     expect(capture.hasToken).equals(true)
@@ -99,9 +104,7 @@ describe('couchCaptures', function () {
   it('gives unique ids to captures in the same millisecond', function () {
     const ids = new Set<string>()
     for (let i = 0; i < 100; ++i) {
-      ids.add(
-        makeCapture({ date, device, delivery: { send: true }, message })._id
-      )
+      ids.add(makeCapture({ date, device, delivery: send, message })._id)
     }
     expect(ids.size).equals(100)
   })
@@ -123,7 +126,7 @@ describe('couchCaptures', function () {
     const capture = makeCapture({
       date,
       device,
-      delivery: { send: true },
+      delivery: send,
       message
     })
     await saveCapture(connections as DbConnections, capture)
