@@ -6,9 +6,11 @@
  * and the apps already in the field have no allow-list of their own. So the
  * server keeps one. A push may open the scenes that lead to a buy, sell, swap
  * or promotion, and nothing that can spend, sign, log in, recover a password,
- * or hand an address to a third party. The grammar below mirrors the app's
- * parser, so a link that would not parse there is refused here instead of
- * being sent as a dud.
+ * or hand an address to a third party. The one web page it may open is a
+ * survey on a host we list: the app's webView scene loads whatever `uri` it is
+ * given, so this file is the only check on that address. The grammar below
+ * mirrors the app's parser, so a link that would not parse there is refused
+ * here instead of being sent as a dud.
  */
 
 // The two spellings the app treats as equivalent. The https form may also
@@ -32,10 +34,41 @@ const DOTS = /^\.+$/
 const QUERY_KEY = /^[A-Za-z]+$/
 const QUERY_VALUE = /^[A-Za-z0-9_.-]+$/
 
+const SURVEY_SCHEME = 'https://'
+
+// The hosts whose forms scene/webView may open, compared exactly. A whole
+// typeform.com wildcard would let in anyone's form:
+const SURVEY_HOSTS = new Set(['1zvfhgkjjfy.typeform.com'])
+
+// What follows the host: one form, with optional static hidden fields
+// (`channel=push`) as a query or a fragment:
+const SURVEY_PATH =
+  /^\/to\/[A-Za-z0-9]+(\?[A-Za-z0-9_.=&-]*)?(#[A-Za-z0-9_.=&-]*)?$/
+
+// The app shows the title as the scene header. Letters, numbers, punctuation,
+// symbols and spaces of any language are fine; control characters, "<" or ">",
+// and characters that draw nothing are not. Some of those count as letters,
+// marks or symbols (U+3164, U+034F, U+2800), so they are refused by name.
+// U+FE0F is allowed, since emoji such as U+2764 carry it:
+const SURVEY_TITLE =
+  /^(?!.*(?:[<>\u2800]|(?!\ufe0f)\p{Default_Ignorable_Code_Point}))[\p{L}\p{N}\p{P}\p{S}][\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]*$/u
+
+// The only parameters scene/webView may carry. Each one needs its own check in
+// getSurveyProblem:
+const SURVEY_KEYS = new Set(['title', 'uri'])
+
+const ENCODING_HINT =
+  'Percent-encode the title and uri values ' +
+  '("%" is %25, "&" is %26, "?" is %3F, "#" is %23).'
+
+// Parameters to percent-decode on a scene link, before the scene is checked:
+const ENCODED_SCENE_KEYS = new Set(['title', 'uri'])
+const NO_KEYS = new Set<string>()
+
 /** The link kinds a push may carry, for the refusal message and the docs. */
 export const ALLOWED_LINK_KINDS =
   'buy, sell, swap, exchange, plugin, promotion, modal/fundAccount, ' +
-  'scene/earnScene'
+  'scene/earnScene, scene/webView'
 
 /**
  * Why a link cannot go out in a marketing push, or undefined if it can. The
@@ -57,14 +90,27 @@ export function getLinkProblem(url: string): string | undefined {
   } else {
     return `The url must start with ${EDGE_PREFIX} or ${HTTPS_PREFIX}.`
   }
-  if (rest.includes('#')) return 'The url cannot have a fragment.'
 
   const [path, ...queryParts] = rest.split('?')
-  if (queryParts.length > 1) return 'The url has more than one "?".'
+  const isScene = path.startsWith('scene/')
+  const isSurvey = /^scene\/webView(#|$)/.test(path)
+  if (rest.includes('#') || queryParts.length > 1) {
+    // A survey address pasted in as-is is the likely cause here:
+    if (isSurvey) return ENCODING_HINT
+    return rest.includes('#')
+      ? 'The url cannot have a fragment.'
+      : 'The url has more than one "?".'
+  }
   const query = new Map<string, string>()
   if (queryParts.length === 1) {
-    const problem = parseQueryInto(query, queryParts[0])
-    if (problem != null) return problem
+    const problem = parseQueryInto(
+      query,
+      queryParts[0],
+      isScene ? ENCODED_SCENE_KEYS : NO_KEYS
+    )
+    // A raw "&" in a survey title splits it into stray parameters:
+    if (problem != null)
+      return isSurvey ? `${problem} ${ENCODING_HINT}` : problem
   }
 
   const [kind, ...segments] = path.split('/')
@@ -148,10 +194,18 @@ export function getLinkProblem(url: string): string | undefined {
       return refuseQuery(kind, query)
 
     case 'scene':
-      if (segments.length !== 1 || segments[0] !== 'earnScene') {
-        return 'The only scene a marketing push may open is scene/earnScene.'
+      // edge://scene/earnScene
+      // edge://scene/webView?title=<text>&uri=<survey address>
+      if (segments.length === 1 && segments[0] === 'earnScene') {
+        return refuseQuery(kind, query)
       }
-      return refuseQuery(kind, query)
+      if (segments.length === 1 && segments[0] === 'webView') {
+        return getSurveyProblem(query)
+      }
+      return (
+        'The only scenes a marketing push may open are scene/earnScene and ' +
+        'scene/webView.'
+      )
 
     default:
       return (
@@ -161,18 +215,71 @@ export function getLinkProblem(url: string): string | undefined {
   }
 }
 
-/** Reads `a=b&c=d` into the map, refusing anything irregular. */
+/** Checks the decoded parameters of a scene/webView link. */
+function getSurveyProblem(query: Map<string, string>): string | undefined {
+  for (const key of query.keys()) {
+    if (!SURVEY_KEYS.has(key)) {
+      return (
+        `scene/webView links do not take a "${key}" parameter. ` + ENCODING_HINT
+      )
+    }
+  }
+
+  const title = query.get('title')
+  if (title == null || !SURVEY_TITLE.test(title)) {
+    return (
+      'scene/webView links need a title made of letters, numbers, ' +
+      'punctuation, symbols other than "<" and ">", and spaces, ' +
+      'with no invisible characters and no space at the start.'
+    )
+  }
+
+  const uri = query.get('uri')
+  if (uri == null || !uri.startsWith(SURVEY_SCHEME)) {
+    return `scene/webView links need a uri that starts with ${SURVEY_SCHEME}.`
+  }
+  // Everything before the path, so a port, a user name or a backslash makes
+  // the comparison fail rather than being parsed away:
+  const address = uri.slice(SURVEY_SCHEME.length)
+  const [host] = address.split(/[/?#]/, 1)
+  if (!SURVEY_HOSTS.has(host)) {
+    return (
+      `scene/webView links may not open "${host}". ` +
+      `Allowed: ${[...SURVEY_HOSTS].join(', ')}.`
+    )
+  }
+  if (!SURVEY_PATH.test(address.slice(host.length))) {
+    return (
+      'The survey uri must be /to/<form id>, with only plain hidden fields ' +
+      'such as channel=push after it.'
+    )
+  }
+  return undefined
+}
+
+/**
+ * Reads `a=b&c=d` into the map, refusing anything irregular. The values of
+ * `encodedKeys` are stored decoded, for the caller to check.
+ */
 function parseQueryInto(
   query: Map<string, string>,
-  raw: string
+  raw: string,
+  encodedKeys: Set<string>
 ): string | undefined {
   if (raw === '') return 'The url has an empty query.'
   for (const pair of raw.split('&')) {
     const index = pair.indexOf('=')
     const key = index < 0 ? pair : pair.slice(0, index)
-    const value = index < 0 ? '' : pair.slice(index + 1)
+    let value = index < 0 ? '' : pair.slice(index + 1)
     if (!QUERY_KEY.test(key)) return `"${key}" is not a valid parameter name.`
-    if (!QUERY_VALUE.test(value)) {
+    if (encodedKeys.has(key)) {
+      // Decode once, the way the app's url-parse does:
+      try {
+        value = decodeURIComponent(value.replace(/\+/g, ' '))
+      } catch (error: unknown) {
+        return `Parameter "${key}" is not valid percent-encoding.`
+      }
+    } else if (!QUERY_VALUE.test(value)) {
       return `Parameter "${key}" needs a plain value.`
     }
     if (query.has(key)) return `Parameter "${key}" is repeated.`
