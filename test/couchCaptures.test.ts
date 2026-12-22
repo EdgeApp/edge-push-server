@@ -148,13 +148,13 @@ describe('couchCaptures', function () {
     await saveCapture(connections as DbConnections, capture)
 
     failure = new Error('no database')
-    let error: unknown
+    let caught: unknown
     await saveCapture(connections as DbConnections, capture).catch(
-      (e: unknown) => {
-        error = e
+      (error: unknown) => {
+        caught = error
       }
     )
-    expect(String(error)).equals('Error: no database')
+    expect(String(caught)).equals('Error: no database')
   })
 
   it('saves a capture into push-captures', async function () {
