@@ -528,6 +528,11 @@ describe('publishDaemon handleMessage', function () {
         },
         { ...probeDevice, _id: 'e2e-other-device', loginIds: ['AQID'] }
       ])
+      // The first send stays open until the test releases it:
+      let releaseFirst = (): void => {}
+      const firstReleased = new Promise<void>(resolve => {
+        releaseFirst = resolve
+      })
       const sent: string[] = []
       const tools: PublishTools = {
         connections,
@@ -535,13 +540,20 @@ describe('publishDaemon handleMessage', function () {
         getSender: async () => ({
           async send(payload) {
             sent.push((payload as { token: string }).token)
+            if (sent.length === 1) await firstReleased
             return 'message-id'
           }
         })
       }
       const queued = makeQueueMessage({ loginId: 'AAEC', message })
 
-      await handleMessage(tools, queued)
+      const handled = handleMessage(tools, queued)
+      // Long enough for a concurrent second send to start:
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(sent).deep.equals(['probe-token'])
+      expect(queued.acked()).equals(false)
+      releaseFirst()
+      await handled
 
       expect(queued.acked()).equals(true)
       expect(sent).deep.equals(['probe-token', 'probe-token-2'])
