@@ -678,6 +678,125 @@ describe('publishDaemon consumeMessages', function () {
     expect(captures).has.length(1)
     expect(nacks).deep.equals(['not json', '{}'])
   })
+
+  /**
+   * A fake queue holding one message. Like RabbitMQ, it delivers a message
+   * nacked with requeue again, marked as redelivered, up to `limit` times.
+   */
+  function makeRedeliveringQueue(
+    opts: { limit?: number; redelivered?: boolean; ackWorks?: boolean } = {}
+  ): { queue: object; events: string[] } {
+    const { limit = 5, redelivered = false, ackWorks = true } = opts
+    const events: string[] = []
+    const queue = {
+      async subscribe(opts: object, onMessage: (message: unknown) => void) {
+        let deliveries = 0
+        function deliver(redelivered: boolean): void {
+          ++deliveries
+          onMessage({
+            bodyToString: () => JSON.stringify({ loginId: 'AAEC', message }),
+            properties: { messageId: 'msg-1' },
+            redelivered,
+            async ack() {
+              events.push('ack')
+              if (!ackWorks) throw new Error('channel closed')
+            },
+            async nack(requeue: boolean) {
+              events.push(`nack ${String(requeue)}`)
+              if (requeue && deliveries < limit) deliver(true)
+            }
+          })
+        }
+        deliver(redelivered)
+        return {
+          wait: async () =>
+            await new Promise(resolve => setTimeout(resolve, 20))
+        }
+      }
+    }
+    return { queue, events }
+  }
+
+  it('retries a capture that fails once, then writes it', async function () {
+    const { connections: couch, captures } = makeFakeCouch([
+      probeDevice,
+      { ...probeDevice, _id: 'e2e-probe-device-2' }
+    ])
+    const capturesDb: any = couch.couch.use('push-captures')
+    const realInsert = capturesDb.insert
+    let failures = 1
+    capturesDb.insert = async (doc: unknown) => {
+      if (failures-- > 0) throw new Error('no database')
+      return realInsert(doc)
+    }
+    const { queue, events } = makeRedeliveringQueue()
+    const connections: any = { ...couch, queue }
+
+    await consumeMessages({ ...captureTools(couch), connections })
+
+    expect(events).deep.equals(['nack true', 'ack'])
+    expect(byDeviceId(captures).map(capture => capture._id)).deep.equals([
+      'msg-1-e2e-probe-device',
+      'msg-1-e2e-probe-device-2'
+    ])
+  })
+
+  for (const ackWorks of [true, false]) {
+    it(`drops a capture that fails again${
+      ackWorks ? '' : ', even if the ack fails'
+    }`, async function () {
+      const { connections: couch, captures } = makeFakeCouch([probeDevice])
+      const capturesDb: any = couch.couch.use('push-captures')
+      let inserts = 0
+      capturesDb.insert = async () => {
+        ++inserts
+        throw new Error('disk full')
+      }
+      const { queue, events } = makeRedeliveringQueue({ ackWorks })
+      const connections: any = { ...couch, queue }
+      const errors: any[] = []
+      const realError = logger.error
+      logger.error = ((details: unknown) => {
+        errors.push(details)
+      }) as typeof logger.error
+
+      try {
+        await consumeMessages({ ...captureTools(couch), connections })
+      } finally {
+        logger.error = realError
+      }
+
+      expect(events).deep.equals(['nack true', 'ack'])
+      expect(inserts).equals(2)
+      expect(captures).has.length(0)
+      expect(errors[errors.length - 1]).deep.include({
+        msg:
+          'Dropped message that failed again' +
+          (ackWorks ? '' : ', ack failed'),
+        messageId: 'msg-1',
+        error: 'Error: disk full'
+      })
+    })
+  }
+
+  it('requeues a redelivered message that fails outside capture mode', async function () {
+    const { connections: couch } = makeFakeCouch([probeDevice])
+    const { queue, events } = makeRedeliveringQueue({
+      limit: 3,
+      redelivered: true
+    })
+    const connections: any = { ...couch, queue }
+
+    await consumeMessages({
+      connections,
+      captureOnly: false,
+      getSender: async () => {
+        throw new Error('no database')
+      }
+    })
+
+    expect(events).deep.equals(['nack true', 'nack true', 'nack true'])
+  })
 })
 
 describe('makePushSender message ids', function () {

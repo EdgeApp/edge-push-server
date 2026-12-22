@@ -59,6 +59,21 @@ export async function consumeMessages(tools: PublishTools): Promise<void> {
     { noAck: false },
     message => {
       handleMessage(tools, message).catch(async error => {
+        // A capture-only message is retried once. Requeueing has no delay or
+        // limit, so a failure that lasts would otherwise loop at full speed:
+        if (tools.captureOnly && message.redelivered) {
+          const ackStatus = await message.ack().then(
+            () => '',
+            () => ', ack failed'
+          )
+          logger.error({
+            msg: 'Dropped message that failed again' + ackStatus,
+            body: message.bodyToString(),
+            messageId: message.properties.messageId,
+            error: String(error)
+          })
+          return
+        }
         const nackStatus = await message.nack(true).then(
           () => '',
           () => ', nack failed'
@@ -153,8 +168,9 @@ async function sendToDevice(
         'Capture failed'
       )
       // With a message id the capture's id is the same on every delivery, so
-      // fail the message and let the queue redeliver it. Without one, a
-      // retry would duplicate the captures already written, so log and go on:
+      // fail the message and let the queue redeliver it, once (see
+      // `consumeMessages`). Without one, a retry would duplicate the captures
+      // already written, so log and go on:
       if (messageId != null) throw error
     }
     return
