@@ -359,6 +359,50 @@ describe('publishDaemon handleMessage', function () {
       expect(captures).has.length(0)
     })
 
+    it('fails a message with an id when an api key cannot be looked up', async function () {
+      const { connections, captures } = makeFakeCouch([
+        probeDevice,
+        { ...probeDevice, _id: 'e2e-probe-device-2', apiKey: 'broken-key' }
+      ])
+      const apiKeysDb: any = connections.couch.db.use('db_api_keys')
+      const realGet = apiKeysDb.get
+      apiKeysDb.get = async (key: string) => {
+        if (key === 'broken-key') throw new Error('no key database')
+        return realGet(key)
+      }
+      const errors: unknown[] = []
+      const realError = logger.error
+      logger.error = ((details: unknown) => {
+        errors.push(details)
+      }) as typeof logger.error
+      const queued = makeQueueMessage({ loginId: 'AAEC', message }, 'msg-4')
+
+      let failure: unknown
+      try {
+        await handleMessage(captureTools(connections), queued).catch(
+          (error: unknown) => {
+            failure = error
+          }
+        )
+      } finally {
+        logger.error = realError
+      }
+
+      expect(String(failure)).equals('Error: no key database')
+      expect(queued.acked()).equals(false)
+      // Nothing is recorded for the device whose key is unknown:
+      expect(captures.map(capture => capture.deviceId)).deep.equals([
+        'e2e-probe-device'
+      ])
+      expect(errors).deep.equals([
+        {
+          deviceId: 'e2e-probe-device-2',
+          messageId: 'msg-4',
+          error: 'Error: no key database'
+        }
+      ])
+    })
+
     it('without a message id, logs a capture that cannot be written, and still acks the message', async function () {
       const { connections, captures } = makeFakeCouch([
         probeDevice,
