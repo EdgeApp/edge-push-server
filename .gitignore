@@ -1,4 +1,5 @@
 # Build output:
+/coverage/
 /lib/
 /logs/
 /serverConfig.json
