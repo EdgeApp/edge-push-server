@@ -6,6 +6,9 @@ import {
   getLinkProblem
 } from '../src/server/marketing/marketingLink'
 
+// The limit in marketingLink.ts, typed again so that changing it is deliberate:
+const MAX_LINK_LENGTH = 1024
+
 describe('getLinkProblem', function () {
   it('allows the links marketing sends', function () {
     const allowed = [
@@ -116,6 +119,30 @@ describe('getLinkProblem', function () {
     }
   })
 
+  it('says whether a fragment or a second "?" is the problem', function () {
+    expect(getLinkProblem('edge://swap#top')).equals(
+      'The url cannot have a fragment.'
+    )
+    expect(getLinkProblem('edge://exchange/swap?buyAsset=a?b')).equals(
+      'The url has more than one "?".'
+    )
+  })
+
+  it('gives survey advice only on survey links', function () {
+    expect(getLinkProblem('edge://exchange/swap?buyAsset=a%20b')).equals(
+      'Parameter "buyAsset" needs a plain value.'
+    )
+    expect(getLinkProblem('edge://exchange/swap?uri=a%20b')).equals(
+      'Parameter "uri" needs a plain value.'
+    )
+    expect(getLinkProblem('edge://scene/webView/x#top')).equals(
+      'The url cannot have a fragment.'
+    )
+    expect(getLinkProblem('edge://scene/webViewer#top')).equals(
+      'The url cannot have a fragment.'
+    )
+  })
+
   it('refuses dot segments, which a WHATWG parser would collapse into another kind', function () {
     const traversals = [
       'https://deep.edge.app/buy/../pay/bitcoin/1abc?af=x',
@@ -137,6 +164,200 @@ describe('getLinkProblem', function () {
     expect(getLinkProblem('https://deep.edge.app/swap?af=nexchange')).equals(
       undefined
     )
+  })
+
+  describe('survey links', function () {
+    const survey = 'https://1zvfhgkjjfy.typeform.com/to/LehMeyre'
+    const surveyLink = (uri: string, title: string = 'Survey'): string =>
+      `edge://scene/webView?title=${encodeURIComponent(title)}` +
+      `&uri=${encodeURIComponent(uri)}`
+
+    it('allows a form on the survey host', function () {
+      const encoded = encodeURIComponent(`${survey}?channel=push`)
+      const allowed = [
+        surveyLink(survey),
+        surveyLink(`${survey}?channel=push`),
+        surveyLink(`${survey}#channel=push`),
+        surveyLink(`${survey}?channel=push&wave=jan-2027#lang=en`),
+        surveyLink(survey, "How's Edge? Tell us: 2 questions!"),
+        surveyLink(survey, 'Encuesta r\u00e1pida'),
+        surveyLink(survey, 'Encuesta ra\u0301pida'),
+        surveyLink(survey, 'How\u2019s Edge?'),
+        surveyLink(survey, '\u00bfQu\u00e9 opinas?'),
+        surveyLink(survey, 'Votre avis\u00a0?'),
+        surveyLink(survey, '\u3054\u610f\u898b\u306f\uff1f'),
+        surveyLink(survey, 'Rate "Edge" (2 min), 100% private'),
+        surveyLink(survey, '2 quick questions'),
+        surveyLink(survey, 'Win $20 + more \u{1f389}'),
+        surveyLink(survey, '$20 for you'),
+        surveyLink(survey, 'We \u2764\ufe0f feedback'),
+        surveyLink(survey, '\uc124\ubb38 \uc870\uc0ac'),
+        // A "+" is a space and "%2B" is a plus, and only a plus may come first:
+        `edge://scene/webView?title=%2B1+vote&uri=${encoded}`,
+        `edge://scene/webView?title=Quick+survey&uri=${encoded}`,
+        `edge://scene/webView?uri=${encoded}&title=Quick%20survey`,
+        `edge://scene/webView?title=Survey&uri=${survey}`,
+        `https://deep.edge.app/scene/webView?title=Survey&uri=${encoded}`,
+        `https://deep.edge.app/scene/webView?af=promo&title=Survey&uri=${encoded}`
+      ]
+      for (const url of allowed) {
+        expect(getLinkProblem(url), url).equals(undefined)
+      }
+    })
+
+    it('refuses every other host', function () {
+      const hosts = [
+        'evil.example',
+        'typeform.com',
+        'www.typeform.com',
+        'other.typeform.com',
+        '1zvfhgkjjfy.typeform.com.evil.example',
+        'evil1zvfhgkjjfy.typeform.com',
+        '1ZVFHGKJJFY.typeform.com',
+        '1zvfhgkjjfy.typeform.com.',
+        '1zvfhgkjjfy.typeform.com:8443',
+        'user:pass@1zvfhgkjjfy.typeform.com',
+        '1zvfhgkjjfy.typeform.com@evil.example',
+        '1zvfhgkjjfy.typeform.com\\@evil.example',
+        ''
+      ]
+      for (const host of hosts) {
+        const url = surveyLink(`https://${host}/to/LehMeyre`)
+        expect(getLinkProblem(url), url).contains(`may not open "${host}"`)
+      }
+    })
+
+    it('refuses every scheme but https', function () {
+      const uris = [
+        survey.replace('https:', 'http:'),
+        survey.replace('https:', 'HTTPS:'),
+        survey.replace('https:', ''),
+        'javascript:alert(1)',
+        'javascript://1zvfhgkjjfy.typeform.com/to/LehMeyre',
+        'data:text/html,hi',
+        'file:///etc/hosts',
+        ` ${survey}`,
+        ''
+      ]
+      for (const uri of uris) {
+        expect(getLinkProblem(surveyLink(uri)), uri).contains('https://')
+        expect(getLinkProblem(surveyLink(uri)), uri).contains('need a uri')
+      }
+      expect(getLinkProblem('edge://scene/webView?title=Survey')).contains(
+        'need a uri'
+      )
+    })
+
+    it('refuses anything after the host but a form and plain hidden fields', function () {
+      const uris = [
+        'https://1zvfhgkjjfy.typeform.com',
+        'https://1zvfhgkjjfy.typeform.com/',
+        'https://1zvfhgkjjfy.typeform.com/to/',
+        'https://1zvfhgkjjfy.typeform.com/to/../login',
+        `${survey}/extra`,
+        `${survey}?next=https://evil.example`,
+        `${survey}?channel=%70ush`,
+        `${survey}?channel=a b`,
+        `${survey}?channel=push\n`,
+        `${survey}?channel="push"`,
+        `${survey}#next=https://evil.example`,
+        `${survey}#channel=%70ush`,
+        `${survey}#channel=a b`
+      ]
+      for (const uri of uris) {
+        expect(getLinkProblem(surveyLink(uri)), uri).contains('/to/<form id>')
+      }
+    })
+
+    it('refuses a missing or irregular title', function () {
+      for (const title of [
+        '',
+        ' ',
+        ' Survey',
+        '\u0301Survey',
+        '<b>Survey',
+        'Survey <b',
+        'A > B',
+        'A\nB',
+        'A\u202eB',
+        'A\u200bB',
+        '\u3164',
+        '\u2800',
+        'Survey\u034f',
+        'Survey\u3164'
+      ]) {
+        const url = surveyLink(survey, title)
+        expect(getLinkProblem(url), url).contains('need a title')
+      }
+      expect(getLinkProblem(`edge://scene/webView?uri=${survey}`)).contains(
+        'need a title'
+      )
+      expect(getLinkProblem('edge://scene/webView')).contains('need a title')
+    })
+
+    it('refuses other, repeated and badly encoded parameters', function () {
+      const link = surveyLink(survey)
+      expect(getLinkProblem(`${link}&walletId=abc`)).contains('"walletId"')
+      expect(getLinkProblem(`${link}&uri=${survey}`)).contains('repeated')
+      expect(getLinkProblem(`${link}&title=Other`)).contains('repeated')
+      expect(getLinkProblem('edge://scene/webView?title=100%&uri=x')).contains(
+        'percent-encoding'
+      )
+      expect(getLinkProblem(`${link}&af=promo`)).contains(
+        'https://deep.edge.app/'
+      )
+    })
+
+    it('asks for encoding when the address or title is pasted raw', function () {
+      const raw = [
+        `edge://scene/webView?title=Survey&uri=${survey}?channel=push`,
+        `edge://scene/webView?title=Survey&uri=${survey}#channel=push`,
+        `edge://scene/webView?title=Happy?&uri=${survey}`,
+        'edge://scene/webView#channel=push'
+      ]
+      for (const url of raw) {
+        expect(getLinkProblem(url), url).contains('Percent-encode')
+      }
+    })
+
+    it('explains a raw "&" that splits the title', function () {
+      const splits = [
+        ['Q&A', '"A" needs a plain value'],
+        ['Tips & tricks', '" tricks" is not a valid parameter name'],
+        ['Q&A=1', 'do not take a "A" parameter']
+      ]
+      for (const [title, problem] of splits) {
+        const url = `edge://scene/webView?title=${title}&uri=${survey}`
+        expect(getLinkProblem(url), url).contains(problem)
+        expect(getLinkProblem(url), url).contains('"&" is %26')
+      }
+      expect(getLinkProblem(surveyLink(survey, 'Q&A'))).equals(undefined)
+    })
+
+    it('applies the length limit to the link as typed', function () {
+      const base = surveyLink(`${survey}?channel=`)
+      const longest = base + 'x'.repeat(MAX_LINK_LENGTH - base.length)
+      expect(getLinkProblem(longest)).equals(undefined)
+      expect(getLinkProblem(longest + 'x')).contains('longer than')
+    })
+
+    it('opens no other scene with the same parameters', function () {
+      const query = surveyLink(survey).split('?')[1]
+      for (const path of [
+        'scene/send2',
+        'scene/webview',
+        'scene/webView/x',
+        'scene/pluginView'
+      ]) {
+        const problem = getLinkProblem(`edge://${path}?${query}`)
+        expect(problem, path).contains('scene/earnScene and scene/webView')
+      }
+      expect(getLinkProblem(`edge://scene/earnScene?${query}`)).contains(
+        '"title"'
+      )
+      expect(getLinkProblem(`edge://exchange/swap?${query}`)).a('string')
+      expect(getLinkProblem(`edge://plugin/moonpay?${query}`)).a('string')
+    })
   })
 
   it('names the allowed kinds when it refuses an unknown one', function () {
