@@ -19,7 +19,7 @@ import {
   streamDeviceSummariesByApiKeyLocation
 } from '../../db/couchDevices'
 import { DbConnections } from '../../db/dbConnections'
-import { asBase64 } from '../../types/pushCleaners'
+import { asBase64, asDeviceId } from '../../types/pushCleaners'
 import { ApiKey, Device } from '../../types/pushTypes'
 import { logger } from '../../util/logger'
 import { makePushSender, SendableMessage } from '../../util/pushSender'
@@ -60,7 +60,7 @@ export const asPushBody = asObject({
   label: asOptional(asString),
 
   // Who receives it, exactly one of:
-  deviceId: asOptional(asString),
+  deviceId: asOptional(asDeviceId),
   loginId: asOptional(asBase64),
   deviceIds: asOptional(asArray(asString)),
   filter: asOptional(asFilter),
