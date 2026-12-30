@@ -164,14 +164,20 @@ describe('event push messages', function () {
     await sender.sendToEvent(event, { ...flags, body: 'https://example.com' })
     expect(connections.published).deep.equals([])
 
-    const data = { type: 'price-change', pluginId: 'bitcoin' }
-    await sender.sendToEvent(event, { ...flags, title: 'Up', data })
-    expect(connections.published.length).equals(1)
-    expect(connections.published[0].message).deep.equals({
+    // Text the app doesn't use:
+    const title = 'Loan Liquidation Alert!'
+    await sender.sendToEvent(event, { ...flags, title, body: 'Call us now' })
+    await sender.sendToEvent(event, { ...flags, title })
+    expect(connections.published).deep.equals([])
+
+    const loan = {
       ...flags,
-      title: 'Up',
-      data
-    })
+      title,
+      body: 'You loan is coming close to liquidation and requires your immediate attention!'
+    }
+    await sender.sendToEvent(event, loan)
+    expect(connections.published.length).equals(1)
+    expect(connections.published[0].message).deep.equals(loan)
   })
 
   it('leaves messages from our own servers alone', async function () {

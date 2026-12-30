@@ -18,6 +18,7 @@ import {
   asPushMessage
 } from '../types/pushCleaners'
 import { Device, PushEvent, PushMessage } from '../types/pushTypes'
+import { isKnownEventText } from './eventText'
 import { logger } from './logger'
 
 export interface SendableMessage extends PushMessage {
@@ -95,6 +96,12 @@ export function makePushSender(connections: DbConnections): PushSender {
     const clean = asMaybe(asEventPushMessage)(message)
     if (clean == null) {
       logger.warn('Skipped an event with an invalid push message')
+      return
+    }
+
+    // The price-change daemon picks its own safe text:
+    if (!message.isPriceChange && !isKnownEventText(clean)) {
+      logger.warn('Skipped an event with unknown push text')
       return
     }
 

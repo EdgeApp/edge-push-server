@@ -12,6 +12,7 @@
 - security: Reject API keys and device ids that CouchDB would treat as something other than a document, such as `_local/../../_all_dbs`. Nano leaves these unescaped, so a caller could reach any path on the database server with our login.
 - security: Stop returning a device's `loginIds`, so a device id no longer reveals who uses the device. The field is now always an empty array.
 - security: Only accept the push messages the app itself creates for events, which excludes links and marketing messages. Events saved earlier are checked before sending.
+- security: Only send event text that the app is known to use, so callers can no longer write their own notifications. Price alerts with unknown text go out in plain English instead, and other events are skipped.
 - security: Log a short hash in place of device and login ids.
 
 ## 2.5.0 (2025-05-08)
