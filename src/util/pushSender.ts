@@ -2,6 +2,7 @@ import { AMQPProperties } from '@cloudamqp/amqp-client'
 import {
   asBoolean,
   asJSON,
+  asMaybe,
   asObject,
   asOptional,
   asString,
@@ -11,8 +12,13 @@ import { randomUUID } from 'crypto'
 
 import { DbConnections } from '../db/dbConnections'
 import { serverConfig } from '../serverConfig'
-import { asBase64, asPushMessage } from '../types/pushCleaners'
+import {
+  asBase64,
+  asEventPushMessage,
+  asPushMessage
+} from '../types/pushCleaners'
 import { Device, PushEvent, PushMessage } from '../types/pushTypes'
+import { logger } from './logger'
 
 export interface SendableMessage extends PushMessage {
   /** Some devices ignore these messages: */
@@ -84,11 +90,19 @@ export function makePushSender(connections: DbConnections): PushSender {
     priority?: number
   ): Promise<void> {
     const { deviceId, loginId } = event
+
+    // Older events were saved without this check:
+    const clean = asMaybe(asEventPushMessage)(message)
+    if (clean == null) {
+      logger.warn('Skipped an event with an invalid push message')
+      return
+    }
+
     await connections.queue.publish(
       wasRabbitMessage({
         deviceId,
         loginId,
-        message
+        message: { ...message, ...clean }
       }),
       publishOptions(priority)
     )

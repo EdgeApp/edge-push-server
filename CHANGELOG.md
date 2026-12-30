@@ -10,6 +10,9 @@
 - fixed: Skip devices registered with an empty token instead of sending them to Firebase, which rejected every one with "Exactly one of topic, token or condition is required".
 - fixed: Log the device and error when a push fails. The details were being passed to Pino in the wrong argument order, so every failure logged as a bare "Unknown error".
 - security: Reject API keys and device ids that CouchDB would treat as something other than a document, such as `_local/../../_all_dbs`. Nano leaves these unescaped, so a caller could reach any path on the database server with our login.
+- security: Stop returning a device's `loginIds`, so a device id no longer reveals who uses the device. The field is now always an empty array.
+- security: Only accept the push messages the app itself creates for events, which excludes links and marketing messages. Events saved earlier are checked before sending.
+- security: Log a short hash in place of device and login ids.
 
 ## 2.5.0 (2025-05-08)
 

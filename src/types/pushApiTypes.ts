@@ -14,6 +14,7 @@ import {
   asBase64,
   asBroadcastTx,
   asDeviceId,
+  asEventPushMessage,
   asPushEventState,
   asPushMessage,
   asPushTrigger,
@@ -102,7 +103,7 @@ export const asPushRequestBody = asObject<PushRequestBody>({
 export const asNewPushEvent = asObject<NewPushEvent>({
   eventId: asString,
   broadcastTxs: asOptional(asArray(asBroadcastTx)),
-  pushMessage: asOptional(asPushMessage),
+  pushMessage: asOptional(asEventPushMessage),
   trigger: asPushTrigger
 })
 

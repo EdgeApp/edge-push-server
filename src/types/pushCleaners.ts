@@ -119,6 +119,34 @@ export const asPushMessage = asObject<PushMessage>({
   data: asOptional(asObject(asString))
 })
 
+/**
+ * Event text comes from the app, since that knows the user's language.
+ * It never contains links.
+ */
+const asEventText: Cleaner<string> = raw => {
+  const clean = asString(raw)
+  if (clean.length > 500 || clean.includes('://')) {
+    throw new TypeError('Invalid push message text')
+  }
+  return clean
+}
+
+/**
+ * A push message for an event that the app creates.
+ * This only allows what the app itself sends. In particular, the `marketing`
+ * data type would open a link, so that is only for the marketing endpoint.
+ */
+export const asEventPushMessage = asObject<PushMessage>({
+  title: asOptional(asEventText),
+  body: asOptional(asEventText),
+  data: asOptional(
+    asObject({
+      type: asValue('price-change'),
+      pluginId: asString
+    })
+  )
+})
+
 export const asPushEventState: Cleaner<PushEventState> = asValue(
   'waiting',
   'cancelled',

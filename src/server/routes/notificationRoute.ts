@@ -6,6 +6,7 @@ import { asBase58 } from '../../types/pushCleaners'
 import { ApiRequest } from '../../types/requestTypes'
 import { errorResponse, jsonResponse } from '../../types/responseTypes'
 import { checkPayload } from '../../util/checkPayload'
+import { hashId } from '../../util/hashId'
 import { makePushSender } from '../../util/pushSender'
 
 /**
@@ -39,7 +40,7 @@ export const sendNotificationV1Route: Serverlet<ApiRequest> = async request => {
     5 // High priority
   )
 
-  log(`Sent notifications to loginId ${base64.stringify(loginId)}`)
+  log(`Sent notifications to loginId ${hashId(base64.stringify(loginId))}`)
   return jsonResponse(response)
 }
 
