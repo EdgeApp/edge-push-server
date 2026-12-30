@@ -7,6 +7,7 @@ import {
 } from 'edge-server-tools'
 
 import { ApiKey, FirebaseAdminKey } from '../types/pushTypes'
+import { isSafeCouchId } from '../util/couchId'
 import { DbConnections } from './dbConnections'
 
 export const asFirebaseAdminKey = asObject<FirebaseAdminKey>({
@@ -50,7 +51,7 @@ export async function getApiKeyByKey(
   apiKey: string
 ): Promise<ApiKey | undefined> {
   const db = connections.couch.db.use(couchApiKeysSetup.name)
-  if (apiKey === '') return
+  if (!isSafeCouchId(apiKey)) return
 
   const raw = await db.get(apiKey).catch(error => {
     if (asMaybeNotFoundError(error) != null) return
