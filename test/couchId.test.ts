@@ -56,6 +56,8 @@ describe('untrusted CouchDB ids', function () {
     couch = createServer((req, res) => {
       couchRequests.push(`${req.method ?? ''} ${req.url ?? ''}`)
       res.setHeader('content-type', 'application/json')
+      // Before Node 19, `close` waits for idle connections:
+      res.setHeader('connection', 'close')
       if (req.url === `/db_api_keys/${goodKey}`) {
         res.end(JSON.stringify({ _id: goodKey, appId: 'test', admin: false }))
       } else if (req.method === 'POST') {
