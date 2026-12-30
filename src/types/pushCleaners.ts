@@ -13,6 +13,7 @@ import {
 import { base64 } from 'rfc4648'
 
 import { base58 } from '../util/base58'
+import { isSafeCouchId } from '../util/couchId'
 import {
   AddressBalanceTrigger,
   AllTrigger,
@@ -36,6 +37,18 @@ export const asBase64 = asCodec(
   raw => base64.parse(asString(raw)),
   clean => base64.stringify(clean)
 )
+
+/**
+ * A device id from an untrusted source. This becomes a CouchDB document id.
+ * Blank ids are allowed, since `getDeviceById` handles those.
+ */
+export const asDeviceId: Cleaner<string> = raw => {
+  const clean = asString(raw)
+  if (clean !== '' && !isSafeCouchId(clean)) {
+    throw new TypeError('Invalid deviceId')
+  }
+  return clean
+}
 
 export const asAddressBalanceTrigger = asObject<AddressBalanceTrigger>({
   type: asValue('address-balance'),

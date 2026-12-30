@@ -10,6 +10,7 @@ import {
 import { Serverlet } from 'serverlet'
 
 import { getDeviceById } from '../../db/couchDevices'
+import { asDeviceId } from '../../types/pushCleaners'
 import { ApiRequest } from '../../types/requestTypes'
 import { jsonResponse } from '../../types/responseTypes'
 import { base58 } from '../../util/base58'
@@ -232,7 +233,7 @@ export const toggleStateV1Route: Serverlet<ApiRequest> = async request => {
 }
 
 const asAttachUserQuery = asObject({
-  deviceId: asString,
+  deviceId: asDeviceId,
   userId: asString
 })
 
@@ -254,7 +255,7 @@ const asToggleStateBody = asObject({
 })
 
 const asRegisterDeviceQuery = asObject({
-  deviceId: asString
+  deviceId: asDeviceId
 })
 
 const asRegisterDeviceRequest = asObject({

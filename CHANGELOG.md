@@ -9,6 +9,7 @@
 - fixed: Recognize Firebase's current "token not registered" error, so devices whose app has been uninstalled get their tokens cleared instead of being retried on every send forever.
 - fixed: Skip devices registered with an empty token instead of sending them to Firebase, which rejected every one with "Exactly one of topic, token or condition is required".
 - fixed: Log the device and error when a push fails. The details were being passed to Pino in the wrong argument order, so every failure logged as a bare "Unknown error".
+- security: Reject API keys and device ids that CouchDB would treat as something other than a document, such as `_local/../../_all_dbs`. Nano leaves these unescaped, so a caller could reach any path on the database server with our login.
 
 ## 2.5.0 (2025-05-08)
 

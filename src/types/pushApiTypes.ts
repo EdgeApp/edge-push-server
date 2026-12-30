@@ -13,6 +13,7 @@ import {
 import {
   asBase64,
   asBroadcastTx,
+  asDeviceId,
   asPushEventState,
   asPushMessage,
   asPushTrigger,
@@ -80,7 +81,7 @@ export const asPushRequestBody = asObject<PushRequestBody>({
 
   // Who is making the request:
   apiKey: asString,
-  deviceId: asString,
+  deviceId: asDeviceId,
   deviceToken: asOptional(raw => {
     const clean = asString(raw)
 
