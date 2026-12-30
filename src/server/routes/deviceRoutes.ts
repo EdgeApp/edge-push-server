@@ -13,6 +13,12 @@ import { withDevice } from '../middleware/withDevice'
 const wasDevicePayload = uncleaner(asDevicePayload)
 
 /**
+ * Knowing a device id must not reveal who uses the device. The app needs this
+ * field to be an array, but never looks inside.
+ */
+const hiddenLoginIds: Uint8Array[] = []
+
+/**
  * POST /v2/device
  */
 export const deviceFetchRoute = withDevice(async request => {
@@ -39,7 +45,7 @@ export const deviceFetchRoute = withDevice(async request => {
       events: eventRows.map(row => row.event),
       ignoreMarketing: device.ignoreMarketing,
       ignorePriceChanges: device.ignorePriceChanges,
-      loginIds: device.loginIds
+      loginIds: hiddenLoginIds
     })
   )
 })
@@ -98,7 +104,7 @@ export const deviceUpdateRoute = withDevice(async request => {
       events,
       ignoreMarketing: device.ignoreMarketing,
       ignorePriceChanges: device.ignorePriceChanges,
-      loginIds: device.loginIds
+      loginIds: hiddenLoginIds
     })
   )
 })

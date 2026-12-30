@@ -13,6 +13,8 @@ import {
 import {
   asBase64,
   asBroadcastTx,
+  asDeviceId,
+  asEventPushMessage,
   asPushEventState,
   asPushMessage,
   asPushTrigger,
@@ -80,7 +82,7 @@ export const asPushRequestBody = asObject<PushRequestBody>({
 
   // Who is making the request:
   apiKey: asString,
-  deviceId: asString,
+  deviceId: asDeviceId,
   deviceToken: asOptional(raw => {
     const clean = asString(raw)
 
@@ -101,7 +103,7 @@ export const asPushRequestBody = asObject<PushRequestBody>({
 export const asNewPushEvent = asObject<NewPushEvent>({
   eventId: asString,
   broadcastTxs: asOptional(asArray(asBroadcastTx)),
-  pushMessage: asOptional(asPushMessage),
+  pushMessage: asOptional(asEventPushMessage),
   trigger: asPushTrigger
 })
 

@@ -1,4 +1,5 @@
 import { PushEventRow, streamEvents } from '../db/couchPushEvents'
+import { getPriceChangeText } from '../util/eventText'
 import { logger } from '../util/logger'
 import { DaemonTools, runDaemon } from './runDaemon'
 
@@ -43,7 +44,7 @@ async function checkPriceChange(
   const { event } = eventRow
   const { pushMessage, trigger, triggered } = event
   if (trigger.type !== 'price-change') return
-  const { currencyPair, directions = [], dailyChange, hourlyChange } = trigger
+  const { currencyPair, dailyChange, hourlyChange } = trigger
 
   // Figure out what we are checking:
   const msBack = mode === 'hour' ? HOUR : DAY
@@ -65,38 +66,28 @@ async function checkPriceChange(
   if (isNaN(change)) return // Divide by zero
   if (triggerPercent == null || Math.abs(change) < triggerPercent) return
 
-  logger.info({ msg: 'Sending price change', currencyPair, change, event })
-
-  // Figure out out direction string:
-  const hourUp = directions[0] ?? 'up'
-  const hourDown = directions[1] ?? 'down'
-  const dayUp = directions[2] ?? hourUp
-  const dayDown = directions[3] ?? hourDown
-  const direction =
-    mode === 'hour'
-      ? change > 0
-        ? hourUp
-        : hourDown
-      : change > 0
-      ? dayUp
-      : dayDown
+  logger.info({ msg: 'Sending price change', currencyPair, change })
 
   // Performs our string replacements:
-  function fixMessage(message?: string): string | undefined {
-    if (message == null) return
+  function fixMessage(message: string): string {
     return message
-      .replace('#direction#', direction)
       .replace('#change#', change.toFixed(2))
       .replace('#to_price#', toPrice.toFixed(2))
   }
 
   // Send the message:
   if (pushMessage != null) {
-    const { body, data, title } = pushMessage
-    await sender.sendToEvent(eventRow.event, {
-      body: fixMessage(body),
-      data,
-      title: fixMessage(title),
+    const text = getPriceChangeText(trigger, pushMessage.title, {
+      mode,
+      up: change > 0
+    })
+    if (!text.known) {
+      logger.warn({ msg: 'Replaced unknown price alert text', currencyPair })
+    }
+    await sender.sendToEvent(event, {
+      body: fixMessage(text.body),
+      data: pushMessage.data,
+      title: text.title,
       isMarketing: false,
       isPriceChange: true
     })

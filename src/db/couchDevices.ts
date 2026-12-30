@@ -23,6 +23,7 @@ import { base64 } from 'rfc4648'
 
 import { asBase64 } from '../types/pushCleaners'
 import { Device } from '../types/pushTypes'
+import { isSafeCouchId } from '../util/couchId'
 import { DbConnections } from './dbConnections'
 
 // Couch rejects an `_all_docs` request with no keys, and very large key lists
@@ -269,7 +270,7 @@ export async function getDeviceById(
       visited: date
     }
   }
-  if (deviceId === '') return makeDeviceRow(db, emptyDevice)
+  if (!isSafeCouchId(deviceId)) return makeDeviceRow(db, emptyDevice)
 
   const raw = await db.get(deviceId).catch(error => {
     if (asMaybeNotFoundError(error) != null) return
@@ -350,6 +351,11 @@ function makeDeviceRow(
     },
 
     async save(): Promise<void> {
+      // Never create things like design documents:
+      if (clean.id !== '' && !isSafeCouchId(clean.id)) {
+        throw new Error('Invalid deviceId')
+      }
+
       while (true) {
         // Write to the database:
         const doc: CouchDoc<CouchDevice> = {

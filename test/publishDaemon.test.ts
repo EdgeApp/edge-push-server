@@ -13,6 +13,7 @@ import {
 import { asCapture, Capture } from '../src/db/couchCaptures'
 import { DbConnections } from '../src/db/dbConnections'
 import { serverConfig } from '../src/serverConfig'
+import { hashId } from '../src/util/hashId'
 import { logger } from '../src/util/logger'
 import { makePushSender } from '../src/util/pushSender'
 
@@ -319,7 +320,7 @@ describe('publishDaemon handleMessage', function () {
       ])
       expect(errors).has.length(1)
       expect(errors[0]).deep.include({
-        deviceId: 'e2e-probe-device',
+        device: hashId('e2e-probe-device'),
         messageId: 'msg-2',
         error: 'Error: no database'
       })
@@ -396,7 +397,7 @@ describe('publishDaemon handleMessage', function () {
       ])
       expect(errors).deep.equals([
         {
-          deviceId: 'e2e-probe-device-2',
+          device: hashId('e2e-probe-device-2'),
           messageId: 'msg-4',
           error: 'Error: no key database'
         }
@@ -438,7 +439,7 @@ describe('publishDaemon handleMessage', function () {
       ])
       expect(errors).has.length(1)
       expect(errors[0]).deep.include({
-        deviceId: 'e2e-probe-device',
+        device: hashId('e2e-probe-device'),
         error: 'Error: no database'
       })
     })
@@ -865,6 +866,14 @@ describe('makePushSender message ids', function () {
     }
   }
   const device: any = { deviceId: 'e2e-probe-device' }
+
+  // Events may only send what the app does:
+  const eventMessage = {
+    title: 'Action Complete',
+    body: 'Edge has completed processing your loan operation.',
+    isMarketing: false,
+    isPriceChange: false
+  }
   const realCaptureOnly = serverConfig.captureOnly
   afterEach(function () {
     serverConfig.captureOnly = realCaptureOnly
@@ -878,7 +887,7 @@ describe('makePushSender message ids', function () {
     await sender.sendToLogin(Uint8Array.from([0, 1, 2]), message, 3)
     await sender.sendToEvent(
       { deviceId: 'e2e-probe-device', loginId: undefined } as any,
-      message
+      eventMessage
     )
 
     expect(published.map(({ options }) => options)).deep.equals([
@@ -895,7 +904,7 @@ describe('makePushSender message ids', function () {
     await sender.sendToLogin(Uint8Array.from([0, 1, 2]), message, 3)
     await sender.sendToEvent(
       { deviceId: 'e2e-probe-device', loginId: undefined } as any,
-      message
+      eventMessage
     )
 
     const ids = published.map(

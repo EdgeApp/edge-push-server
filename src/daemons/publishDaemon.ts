@@ -13,6 +13,7 @@ import { DbConnections } from '../db/dbConnections'
 import { serverConfig } from '../serverConfig'
 import { Delivery, deliveryOf } from '../util/delivery'
 import { isUnregisteredToken } from '../util/firebaseErrors'
+import { hashId } from '../util/hashId'
 import { logger } from '../util/logger'
 import { asRabbitMessage, SendableMessage } from '../util/pushSender'
 import { runDaemon } from './runDaemon'
@@ -80,7 +81,6 @@ export async function consumeMessages(tools: PublishTools): Promise<void> {
         )
         logger.warn({
           msg: 'Failed to handle message' + nackStatus,
-          body: message.bodyToString(),
           error
         })
       })
@@ -106,12 +106,12 @@ export async function handleMessage(
 
   // Send it where it needs to go:
   if (deviceId != null) {
-    logger.info(`Send to device: ${deviceId}`)
+    logger.info(`Send to device: ${hashId(deviceId)}`)
     const deviceRow = await getDeviceById(connections, deviceId, new Date())
     await sendToDevice(tools, deviceRow, message, undefined, messageId)
   }
   if (loginId != null) {
-    logger.info(`Send to login: ${base64.stringify(loginId)}`)
+    logger.info(`Send to login: ${hashId(base64.stringify(loginId))}`)
     const deviceRows = await getDevicesByLoginId(connections, loginId)
     if (tools.captureOnly) {
       // Write the login's captures at once rather than one after another,
@@ -164,7 +164,7 @@ async function sendToDevice(
       logger.info({ captureId: capture._id }, 'Captured push')
     } catch (error) {
       logger.error(
-        { deviceId, messageId, error: String(error) },
+        { device: hashId(deviceId), messageId, error: String(error) },
         'Capture failed'
       )
       // With a message id the capture's id is the same on every delivery, so
@@ -193,13 +193,16 @@ async function sendToDevice(
     })
   } catch (error) {
     if (isUnregisteredToken(error)) {
-      logger.info(`Disabling device: ${deviceId}`)
+      logger.info(`Disabling device: ${hashId(deviceId)}`)
       deviceRow.device.deviceToken = undefined
       await deviceRow.save()
     } else {
       // Pino takes the details first and the message second. Passing them the
       // other way around silently drops them:
-      logger.info({ deviceId, error: String(error) }, 'Unknown error')
+      logger.info(
+        { device: hashId(deviceId), error: String(error) },
+        'Unknown error'
+      )
     }
   }
 }

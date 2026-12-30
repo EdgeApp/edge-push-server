@@ -82,9 +82,9 @@ async function main(): Promise<void> {
           {
             eventId: 'demo-event',
             pushMessage: {
-              title: 'Example title',
-              body: 'Example body',
-              data: { what: 'happened' }
+              // The server only sends text that the app uses:
+              title: 'Action Complete',
+              body: 'Edge has completed processing your loan operation.'
             },
             trigger: {
               type: 'price-level',

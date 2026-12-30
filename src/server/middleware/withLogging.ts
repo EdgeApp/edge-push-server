@@ -5,6 +5,7 @@ import { ExpressRequest } from 'serverlet/express'
 import { syncedSettings } from '../../db/couchSettings'
 import { LoggedRequest } from '../../types/requestTypes'
 import { jsonResponse, UnavailableError } from '../../types/responseTypes'
+import { hashUrlIds } from '../../util/hashId'
 import { logger } from '../../util/logger'
 import { slackAlert } from '../../util/slackAlert'
 
@@ -15,7 +16,8 @@ export const withLogging =
   (server: Serverlet<LoggedRequest>): Serverlet<ExpressRequest> =>
   async request => {
     const { method, req } = request
-    const { ip, originalUrl } = req
+    const { ip } = req
+    const originalUrl = hashUrlIds(req.originalUrl)
 
     const date = new Date()
     const events: string[] = []
