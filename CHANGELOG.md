@@ -9,6 +9,8 @@
 - fixed: Recognize Firebase's current "token not registered" error, so devices whose app has been uninstalled get their tokens cleared instead of being retried on every send forever.
 - fixed: Skip devices registered with an empty token instead of sending them to Firebase, which rejected every one with "Exactly one of topic, token or condition is required".
 - fixed: Log the device and error when a push fails. The details were being passed to Pino in the wrong argument order, so every failure logged as a bare "Unknown error".
+- fixed: Show a price below 1 with three significant digits in price-change alerts, so a cheap coin no longer reads as $0.00.
+- fixed: Send no price-change alert when the earlier price is zero, instead of one for a change of +Infinity%.
 
 ## 2.5.0 (2025-05-08)
 

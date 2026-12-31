@@ -1,4 +1,5 @@
 import { PushEventRow, streamEvents } from '../db/couchPushEvents'
+import { formatPrice } from '../util/formatPrice'
 import { logger } from '../util/logger'
 import { DaemonTools, runDaemon } from './runDaemon'
 
@@ -60,9 +61,20 @@ async function checkPriceChange(
   const fromPrice = await tools.rates.getRate(currencyPair, fromTime)
   if (fromPrice == null) return
 
+  // No change can be measured from a price of zero, so start again from the
+  // first price that is not zero. Both checks share the starting point, so
+  // leave it if the other check may still measure from an earlier price:
+  const otherPercent = mode === 'hour' ? dailyChange : hourlyChange
+  const canRestart = fromTime === triggered || otherPercent == null
+  if (fromPrice === 0 && toPrice !== 0 && canRestart) {
+    event.triggered = now
+    await eventRow.save()
+    return
+  }
+
   // Trigger if the change is bigger than our threshold:
   const change = 100 * ((toPrice - fromPrice) / fromPrice)
-  if (isNaN(change)) return // Divide by zero
+  if (!Number.isFinite(change)) return // The earlier price was zero
   if (triggerPercent == null || Math.abs(change) < triggerPercent) return
 
   logger.info({ msg: 'Sending price change', currencyPair, change, event })
@@ -87,7 +99,7 @@ async function checkPriceChange(
     return message
       .replace('#direction#', direction)
       .replace('#change#', change.toFixed(2))
-      .replace('#to_price#', toPrice.toFixed(2))
+      .replace('#to_price#', formatPrice(toPrice))
   }
 
   // Send the message:
