@@ -1,4 +1,5 @@
 import { PushEventRow, streamEvents } from '../db/couchPushEvents'
+import { formatPrice } from '../util/formatPrice'
 import { logger } from '../util/logger'
 import { DaemonTools, runDaemon } from './runDaemon'
 
@@ -60,9 +61,17 @@ async function checkPriceChange(
   const fromPrice = await tools.rates.getRate(currencyPair, fromTime)
   if (fromPrice == null) return
 
+  // After an alert for a fall to zero, no change can be measured from it,
+  // so start again from the first price that is not zero:
+  if (fromTime === triggered && fromPrice === 0 && toPrice !== 0) {
+    event.triggered = now
+    await eventRow.save()
+    return
+  }
+
   // Trigger if the change is bigger than our threshold:
   const change = 100 * ((toPrice - fromPrice) / fromPrice)
-  if (isNaN(change)) return // Divide by zero
+  if (!Number.isFinite(change)) return // The earlier price was zero
   if (triggerPercent == null || Math.abs(change) < triggerPercent) return
 
   logger.info({ msg: 'Sending price change', currencyPair, change, event })
@@ -87,7 +96,7 @@ async function checkPriceChange(
     return message
       .replace('#direction#', direction)
       .replace('#change#', change.toFixed(2))
-      .replace('#to_price#', toPrice.toFixed(2))
+      .replace('#to_price#', formatPrice(toPrice))
   }
 
   // Send the message:
