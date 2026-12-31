@@ -360,6 +360,11 @@ describe('priceChangeDaemon', function () {
       alerts: []
     },
     {
+      name: 'stays silent when a price is not a number',
+      prices: { 0: NaN, [HOUR]: 100, [DAY]: 100 },
+      alerts: []
+    },
+    {
       name: 'alerts at a fall to zero',
       prices: { 0: 0, [HOUR]: 100, [DAY]: 100 },
       alerts: [
@@ -452,6 +457,33 @@ describe('priceChangeDaemon', function () {
       ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last hour.'],
       [],
       ['📈 Bitcoin (BTC) is up +4.00% to $104.00 in the last hour.']
+    ])
+  })
+
+  it('alerts again after a zero that lasts longer than a day', async function () {
+    const passes: Pass[] = [
+      { prices: { 0: 0, [HOUR]: 100, [DAY]: 100 } },
+      { minutesLater: 25 * HOUR, prices: { 0: 100, [HOUR]: 0, [DAY]: 0 } },
+      { minutesLater: 10, prices: { 0: 50, 10: 100 } }
+    ]
+    expect(await runPasses(loop, passes)).deep.equals([
+      ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last 24 hours.'],
+      [],
+      ['📉 Bitcoin (BTC) is down -50.00% to $50.00 in the last 24 hours.']
+    ])
+  })
+
+  it('checks the hour when only the last alert was at zero', async function () {
+    const passes: Pass[] = [
+      { prices: { 0: 0, [HOUR]: 100, [DAY]: 100 } },
+      {
+        minutesLater: 5 * HOUR,
+        prices: { 0: 110, [HOUR]: 100, [5 * HOUR]: 0 }
+      }
+    ]
+    expect(await runPasses(loop, passes)).deep.equals([
+      ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last 24 hours.'],
+      ['📈 Bitcoin (BTC) is up +10.00% to $110.00 in the last hour.']
     ])
   })
 
