@@ -65,9 +65,12 @@ async function checkPriceChange(
   const fromPrice = await tools.rates.getRate(currencyPair, fromTime)
   if (fromPrice == null) return
 
-  // After an alert for a fall to zero, no change can be measured from it,
-  // so start again from the first price that is not zero:
-  if (fromTime === triggered && fromPrice === 0 && toPrice !== 0) {
+  // No change can be measured from a price of zero, so start again from the
+  // first price that is not zero. Both checks share the starting point, so
+  // leave it if the other check may still measure from an earlier price:
+  const otherPercent = mode === 'hour' ? dailyChange : hourlyChange
+  const canRestart = fromTime === triggered || otherPercent == null
+  if (fromPrice === 0 && toPrice !== 0 && canRestart) {
     event.triggered = now
     await eventRow.save()
     return

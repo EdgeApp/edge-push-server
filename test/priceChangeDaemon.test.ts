@@ -441,6 +441,20 @@ describe('priceChangeDaemon', function () {
     ])
   })
 
+  it('alerts again after a zero that lasts longer than the only period', async function () {
+    const passes: Pass[] = [
+      { prices: { 0: 0, [HOUR]: 100 } },
+      { minutesLater: 2 * HOUR, prices: { 0: 100, [HOUR]: 0 } },
+      { minutesLater: 10, prices: { 0: 104, 10: 100 } }
+    ]
+    const setup = { thresholds: { hourlyChange: 3 } }
+    expect(await runPasses(loop, passes, setup)).deep.equals([
+      ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last hour.'],
+      [],
+      ['📈 Bitcoin (BTC) is up +4.00% to $104.00 in the last hour.']
+    ])
+  })
+
   it('measures the day from an hourly alert, even after a failed daily check', async function () {
     const passes: Pass[] = [
       {
