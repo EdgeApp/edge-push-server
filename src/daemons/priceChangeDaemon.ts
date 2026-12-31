@@ -9,19 +9,6 @@ const DAY = 24 * HOUR
 runDaemon(async tools => {
   const { connections, heartbeat } = tools
 
-  // Events can share a failed price lookup, so log each error's stack once:
-  const loggedErrors = new WeakSet<Error>()
-  function logFailure(msg: string, id: string, err: unknown): void {
-    if (err instanceof Error) {
-      if (loggedErrors.has(err)) {
-        logger.warn({ msg, id, reason: String(err) })
-        return
-      }
-      loggedErrors.add(err)
-    }
-    logger.warn({ msg, id, err })
-  }
-
   for await (const eventRow of streamEvents(connections, 'price-change')) {
     const { trigger } = eventRow.event
     if (trigger.type !== 'price-change') continue
@@ -38,11 +25,11 @@ runDaemon(async tools => {
       // Check the triggers, so that one failing does not stop the other:
       for (const mode of ['day', 'hour'] as const) {
         await checkPriceChange(tools, eventRow, now, price, mode).catch(err => {
-          logFailure(`Failed ${mode} price check`, id, err)
+          logger.warn({ msg: `Failed ${mode} price check`, id, err })
         })
       }
     } catch (err) {
-      logFailure('Failed event', id, err)
+      logger.warn({ msg: 'Failed event', id, err })
     }
 
     heartbeat(`row '${eventRow.id}'`)

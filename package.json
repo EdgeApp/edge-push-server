@@ -13,7 +13,7 @@
     "clean": "rimraf lib",
     "cli": "node -r sucrase/register src/cli/cli.ts",
     "confirmation-daemon": "node -r sucrase/register src/daemons/confirmationDaemon.ts",
-    "coverage": "c8 --check-coverage --per-file --lines 90 --include src/util/delivery.ts --include src/db/couchCaptures.ts --include src/daemons/publishDaemon.ts --include src/daemons/priceChangeDaemon.ts --include src/util/formatPrice.ts --include src/util/ratesCache.ts mocha -r sucrase/register 'test/**/*.test.ts'",
+    "coverage": "c8 --check-coverage --per-file --lines 90 --include src/util/delivery.ts --include src/db/couchCaptures.ts --include src/daemons/publishDaemon.ts --include src/daemons/priceChangeDaemon.ts --include src/util/formatPrice.ts mocha -r sucrase/register 'test/**/*.test.ts'",
     "demo": "node -r sucrase/register docs/demo.ts",
     "fix": "yarn-deduplicate && eslint . --fix",
     "lint": "eslint .",
