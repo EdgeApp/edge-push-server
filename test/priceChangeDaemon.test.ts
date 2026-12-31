@@ -77,6 +77,9 @@ interface Pass {
 
   /** The warnings that the daemons log, in order. */
   warnings?: string[]
+
+  /** CouchDB fails to save the event. */
+  saveFails?: boolean
 }
 
 interface Setup {
@@ -97,6 +100,7 @@ async function runPasses(
   const { directions, pluginId, currencyPair, type } = priceEvent.trigger
 
   // CouchDB, with one event and one device:
+  let saveFails = false
   let eventDoc: {
     _id: string
     _rev: string
@@ -115,6 +119,7 @@ async function runPasses(
         return { rows: isDone ? [] : [row] }
       },
       async insert(doc: typeof eventDoc) {
+        if (saveFails) throw new Error('No database')
         // CouchDB would keep any other id as an event of its own:
         expect([doc._id, doc._rev]).deep.equals([eventDoc._id, eventDoc._rev])
         const rev = `${parseInt(doc._rev) + 1}-b`
@@ -143,7 +148,10 @@ async function runPasses(
   } as unknown as DbConnections
 
   const out: string[][] = []
-  for (const { minutesLater = 0, prices, warnings = [] } of passes) {
+  for (const pass of passes) {
+    const { minutesLater = 0, prices, warnings = [] } = pass
+    saveFails = pass.saveFails ?? false
+
     // Instead of waiting, move the last alert back in time:
     if (eventDoc.triggered != null) {
       const triggered = Date.parse(eventDoc.triggered) - minutesLater * MINUTE
@@ -203,7 +211,8 @@ async function runPasses(
       )
     }
 
-    expect([...new Set(pairs)]).deep.equals([currencyPair])
+    const isOn = Object.keys(thresholds).length > 0
+    expect([...new Set(pairs)]).deep.equals(isOn ? [currencyPair] : [])
     expect(unknownAges).deep.equals([])
     expect(logged).deep.equals(warnings)
     for (const { data, notification, token } of messages) {
@@ -248,6 +257,7 @@ describe('priceChangeDaemon', function () {
     prices: Pass['prices']
     alerts: string[]
     warnings?: string[]
+    saveFails?: boolean
   }
 
   // TestRail case C780527 covers the thresholds:
@@ -331,6 +341,8 @@ describe('priceChangeDaemon', function () {
       alerts: []
     }
   ]
+  const noHourPrice = new Error('No price an hour ago')
+  const noDayPrice = new Error('No price a day ago')
   const otherCases: Case[] = [
     {
       name: "shows a cheap coin's price with enough digits to read",
@@ -364,6 +376,51 @@ describe('priceChangeDaemon', function () {
       prices: { 0: new Error('No current price') },
       alerts: [],
       warnings: ['Failed event']
+    },
+    {
+      name: 'still checks the hour when the daily check fails',
+      prices: { 0: 103, [HOUR]: 100, [DAY]: noDayPrice },
+      alerts: ['📈 Bitcoin (BTC) is up +3.00% to $103.00 in the last hour.'],
+      warnings: ['Failed day price check']
+    },
+    {
+      name: 'names the hourly check when it fails',
+      prices: { 0: 103, [HOUR]: noHourPrice, [DAY]: 100 },
+      alerts: [],
+      warnings: ['Failed hour price check']
+    },
+    {
+      name: 'names both checks when both fail',
+      prices: { 0: 103, [HOUR]: noHourPrice, [DAY]: noDayPrice },
+      alerts: [],
+      warnings: ['Failed day price check', 'Failed hour price check']
+    },
+    {
+      name: 'reads no daily price when only the hourly alert is on',
+      setup: { thresholds: { hourlyChange: 3 } },
+      prices: { 0: 103, [HOUR]: 100 },
+      alerts: ['📈 Bitcoin (BTC) is up +3.00% to $103.00 in the last hour.']
+    },
+    {
+      name: 'reads no hourly price when only the daily alert is on',
+      setup: { thresholds: { dailyChange: 10 } },
+      prices: { 0: 105, [DAY]: 100 },
+      alerts: []
+    },
+    {
+      name: 'reads no price when both alerts are off',
+      setup: { thresholds: {} },
+      prices: {},
+      alerts: []
+    },
+    {
+      name: 'sends one alert when saving it fails',
+      prices: { 0: 112, [HOUR]: 100, [DAY]: 100 },
+      saveFails: true,
+      alerts: [
+        '📈 Bitcoin (BTC) is up +12.00% to $112.00 in the last 24 hours.'
+      ],
+      warnings: ['Failed day price check']
     }
   ]
   const cases: Case[] = [
@@ -384,6 +441,20 @@ describe('priceChangeDaemon', function () {
     ]
     expect(await runPasses(loop, passes)).deep.equals([
       ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last 24 hours.'],
+      [],
+      ['📈 Bitcoin (BTC) is up +4.00% to $104.00 in the last hour.']
+    ])
+  })
+
+  it('alerts again after a zero that lasts longer than the only period', async function () {
+    const passes: Pass[] = [
+      { prices: { 0: 0, [HOUR]: 100 } },
+      { minutesLater: 2 * HOUR, prices: { 0: 100, [HOUR]: 0 } },
+      { minutesLater: 10, prices: { 0: 104, 10: 100 } }
+    ]
+    const setup = { thresholds: { hourlyChange: 3 } }
+    expect(await runPasses(loop, passes, setup)).deep.equals([
+      ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last hour.'],
       [],
       ['📈 Bitcoin (BTC) is up +4.00% to $104.00 in the last hour.']
     ])
@@ -413,6 +484,20 @@ describe('priceChangeDaemon', function () {
     expect(await runPasses(loop, passes)).deep.equals([
       ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last 24 hours.'],
       ['📈 Bitcoin (BTC) is up +10.00% to $110.00 in the last hour.']
+    ])
+  })
+
+  it('measures the day from an hourly alert, even after a failed daily check', async function () {
+    const passes: Pass[] = [
+      {
+        prices: { 0: 112, [HOUR]: 108, [DAY]: noDayPrice },
+        warnings: ['Failed day price check']
+      },
+      { minutesLater: 10, prices: { 0: 112, 10: 112 } }
+    ]
+    expect(await runPasses(loop, passes)).deep.equals([
+      ['📈 Bitcoin (BTC) is up +3.70% to $112.00 in the last hour.'],
+      []
     ])
   })
 
