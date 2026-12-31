@@ -449,6 +449,19 @@ describe('priceChangeDaemon', function () {
     })
   }
 
+  it('alerts again when the price moves on after a fall to zero', async function () {
+    const passes: Pass[] = [
+      { prices: { 0: 0, [HOUR]: 100, [DAY]: 100 } },
+      { minutesLater: 10, prices: { 0: 100, 10: 0 } },
+      { minutesLater: 10, prices: { 0: 104, 10: 100 } }
+    ]
+    expect(await runPasses(loop, passes)).deep.equals([
+      ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last 24 hours.'],
+      [],
+      ['📈 Bitcoin (BTC) is up +4.00% to $104.00 in the last hour.']
+    ])
+  })
+
   it('C780527: does not repeat an alert for the same change', async function () {
     const prices = { 0: 103, [HOUR]: 100, [DAY]: 100 }
     expect(await runPasses(loop, [{ prices }, { prices }])).deep.equals([
