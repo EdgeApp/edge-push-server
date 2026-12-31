@@ -174,7 +174,9 @@ async function runPasses(
     const messages: any[] = []
 
     const logged: Array<[string, string]> = []
+    const warnedIds: string[] = []
     logger.warn = ({ msg, id, ...cause }: any) => {
+      warnedIds.push(id)
       logged.push([msg, Object.keys(cause).join()])
     }
 
@@ -222,6 +224,7 @@ async function runPasses(
     expect([...new Set(pairs)]).deep.equals(isOn ? [currencyPair] : [])
     expect(unknownAges).deep.equals([])
     expect(logged).deep.equals(warnings)
+    expect(warnedIds).deep.equals(warnings.map(() => priceEvent._id))
     for (const { data, notification, token } of messages) {
       expect(token).equals(device.deviceToken)
       expect(notification.title).equals(priceEvent.pushMessage.title)
@@ -459,6 +462,20 @@ describe('priceChangeDaemon', function () {
       ['📉 Bitcoin (BTC) is down -100.00% to $0.00 in the last 24 hours.'],
       [],
       ['📈 Bitcoin (BTC) is up +4.00% to $104.00 in the last hour.']
+    ])
+  })
+
+  it('measures the day from an hourly alert, even after a failed daily check', async function () {
+    const passes: Pass[] = [
+      {
+        prices: { 0: 112, [HOUR]: 108, [DAY]: noDayPrice },
+        warnings: [['Failed day price check', 'err']]
+      },
+      { minutesLater: 10, prices: { 0: 112, 10: 112 } }
+    ]
+    expect(await runPasses(loop, passes)).deep.equals([
+      ['📈 Bitcoin (BTC) is up +3.70% to $112.00 in the last hour.'],
+      []
     ])
   })
 
