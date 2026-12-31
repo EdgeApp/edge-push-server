@@ -11,6 +11,9 @@
 - fixed: Log the device and error when a push fails. The details were being passed to Pino in the wrong argument order, so every failure logged as a bare "Unknown error".
 - fixed: Show a price below 1 with three significant digits in price-change alerts, so a cheap coin no longer reads as $0.00.
 - fixed: Send no price-change alert when the earlier price is zero, instead of one for a change of +Infinity%.
+- fixed: Run the daily and hourly price-change checks on their own, so a failure in one no longer skips the other. Each failure logs a warning that names the check.
+- fixed: Look up no price for a price-change alert that is turned off.
+- fixed: Ask the rates server once for a price that fails, however many events need it, and log its stack once in the price-change daemon.
 
 ## 2.5.0 (2025-05-08)
 

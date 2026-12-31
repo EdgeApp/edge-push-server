@@ -63,6 +63,8 @@ const device = {
   loginIds: []
 }
 
+type Warning = [msg: string, cause: 'err' | 'reason']
+
 /** One run of the daemon. */
 interface Pass {
   /** How long after the pass before this one. Defaults to right after. */
@@ -76,12 +78,18 @@ interface Pass {
   prices: { [minutesAgo: number]: number | null | Error }
 
   /** What the daemons log, in order, and which field tells the cause. */
-  warnings?: Array<[msg: string, cause: 'err' | 'reason']>
+  warnings?: Warning[]
+
+  /** CouchDB fails to save the event. */
+  saveFails?: boolean
 }
 
 interface Setup {
   thresholds?: Thresholds
   ignorePriceChanges?: boolean
+
+  /** How many times the event is there. Only for passes that save nothing. */
+  copies?: number
 }
 
 /**
@@ -93,10 +101,15 @@ async function runPasses(
   passes: Pass[],
   setup: Setup = {}
 ): Promise<string[][]> {
-  const { thresholds = bothAlerts, ignorePriceChanges = false } = setup
+  const {
+    copies = 1,
+    ignorePriceChanges = false,
+    thresholds = bothAlerts
+  } = setup
   const { directions, pluginId, currencyPair, type } = priceEvent.trigger
 
   // CouchDB, with one event and one device:
+  let saveFails = false
   let eventDoc: {
     _id: string
     _rev: string
@@ -112,9 +125,10 @@ async function runPasses(
         expect([design, view]).deep.equals(['price-change', 'price-change'])
         const isDone = eventDoc.state !== 'waiting' || (params.skip ?? 0) > 0
         const row = { id: priceEvent._id, key: priceEvent._id, doc: eventDoc }
-        return { rows: isDone ? [] : [row] }
+        return { rows: isDone ? [] : Array(copies).fill(row) }
       },
       async insert(doc: typeof eventDoc) {
+        if (saveFails) throw new Error('No database')
         // CouchDB would keep any other id as an event of its own:
         expect([doc._id, doc._rev]).deep.equals([eventDoc._id, eventDoc._rev])
         const rev = `${parseInt(doc._rev) + 1}-b`
@@ -143,7 +157,10 @@ async function runPasses(
   } as unknown as DbConnections
 
   const out: string[][] = []
-  for (const { minutesLater = 0, prices, warnings = [] } of passes) {
+  for (const pass of passes) {
+    const { minutesLater = 0, prices, warnings = [] } = pass
+    saveFails = pass.saveFails ?? false
+
     // Instead of waiting, move the last alert back in time:
     if (eventDoc.triggered != null) {
       const triggered = Date.parse(eventDoc.triggered) - minutesLater * MINUTE
@@ -201,7 +218,8 @@ async function runPasses(
       )
     }
 
-    expect([...new Set(pairs)]).deep.equals([currencyPair])
+    const isOn = Object.keys(thresholds).length > 0
+    expect([...new Set(pairs)]).deep.equals(isOn ? [currencyPair] : [])
     expect(unknownAges).deep.equals([])
     expect(logged).deep.equals(warnings)
     for (const { data, notification, token } of messages) {
@@ -245,7 +263,8 @@ describe('priceChangeDaemon', function () {
     setup?: Setup
     prices: Pass['prices']
     alerts: string[]
-    warnings?: Pass['warnings']
+    warnings?: Warning[]
+    saveFails?: boolean
   }
 
   // TestRail case C780527 covers the thresholds:
@@ -329,6 +348,12 @@ describe('priceChangeDaemon', function () {
       alerts: []
     }
   ]
+  const noHourPrice = new Error('No price an hour ago')
+  const noDayPrice = new Error('No price a day ago')
+  const bothFail = (cause: 'err' | 'reason'): Warning[] => [
+    ['Failed day price check', cause],
+    ['Failed hour price check', cause]
+  ]
   const otherCases: Case[] = [
     {
       name: "shows a cheap coin's price with enough digits to read",
@@ -357,16 +382,70 @@ describe('priceChangeDaemon', function () {
       prices: { 0: new Error('No current price') },
       alerts: [],
       warnings: [['Failed event', 'err']]
+    },
+    {
+      name: 'still checks the hour when the daily check fails',
+      prices: { 0: 103, [HOUR]: 100, [DAY]: noDayPrice },
+      alerts: ['📈 Bitcoin (BTC) is up +3.00% to $103.00 in the last hour.'],
+      warnings: [['Failed day price check', 'err']]
+    },
+    {
+      name: 'names the hourly check when it fails',
+      prices: { 0: 103, [HOUR]: noHourPrice, [DAY]: 100 },
+      alerts: [],
+      warnings: [['Failed hour price check', 'err']]
+    },
+    {
+      name: 'names both checks when both fail',
+      prices: { 0: 103, [HOUR]: noHourPrice, [DAY]: noDayPrice },
+      alerts: [],
+      warnings: bothFail('err')
+    },
+    {
+      name: 'reads no daily price when only the hourly alert is on',
+      setup: { thresholds: { hourlyChange: 3 } },
+      prices: { 0: 103, [HOUR]: 100 },
+      alerts: ['📈 Bitcoin (BTC) is up +3.00% to $103.00 in the last hour.']
+    },
+    {
+      name: 'reads no hourly price when only the daily alert is on',
+      setup: { thresholds: { dailyChange: 10 } },
+      prices: { 0: 105, [DAY]: 100 },
+      alerts: []
+    },
+    {
+      name: 'reads no price when both alerts are off',
+      setup: { thresholds: {} },
+      prices: {},
+      alerts: []
+    },
+    {
+      name: 'logs the stack of a failure once when 20 events share it',
+      setup: { copies: 20 },
+      prices: { 0: 103, [HOUR]: noHourPrice, [DAY]: noDayPrice },
+      alerts: [],
+      warnings: [
+        ...bothFail('err'),
+        ...Array.from({ length: 19 }, () => bothFail('reason')).flat()
+      ]
+    },
+    {
+      name: 'sends one alert when saving it fails',
+      prices: { 0: 112, [HOUR]: 100, [DAY]: 100 },
+      saveFails: true,
+      alerts: [
+        '📈 Bitcoin (BTC) is up +12.00% to $112.00 in the last 24 hours.'
+      ],
+      warnings: [['Failed day price check', 'err']]
     }
   ]
   const cases: Case[] = [
     ...thresholdCases.map(row => ({ ...row, name: `C780527: ${row.name}` })),
     ...otherCases
   ]
-  for (const { name, setup, prices, alerts, warnings } of cases) {
+  for (const { name, setup, alerts, ...pass } of cases) {
     it(name, async function () {
-      const passes: Pass[] = [{ prices, warnings }]
-      expect(await runPasses(loop, passes, setup)).deep.equals([alerts])
+      expect(await runPasses(loop, [pass], setup)).deep.equals([alerts])
     })
   }
 

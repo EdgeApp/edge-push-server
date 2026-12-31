@@ -11,8 +11,8 @@ export interface RatesCache {
 const ROUNDING = 5 * 60 * 1000 // 5 minutes
 
 export function makeRatesCache(): RatesCache {
-  // Timestamp -> currency pair -> rate
-  const cache = new Map<number, Map<string, number | null>>()
+  // Timestamp -> currency pair -> rate lookup
+  const cache = new Map<number, Map<string, Promise<number | null>>>()
 
   return {
     async getRate(currencyPair: string, date: Date): Promise<number | null> {
@@ -27,10 +27,11 @@ export function makeRatesCache(): RatesCache {
       // Look up the rate:
       let rate = cacheRow.get(currencyPair)
       if (rate === undefined) {
-        rate = await getFromServer(currencyPair, new Date(cacheKey))
+        // Keeps a failure too, so events that share it don't ask again:
+        rate = getFromServer(currencyPair, new Date(cacheKey))
         cacheRow.set(currencyPair, rate)
       }
-      return rate
+      return await rate
     },
 
     trimCache(before: Date): void {

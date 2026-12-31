@@ -9,24 +9,40 @@ const DAY = 24 * HOUR
 runDaemon(async tools => {
   const { connections, heartbeat } = tools
 
+  // Events can share a failed price lookup, so log each error's stack once:
+  const loggedErrors = new WeakSet<Error>()
+  function logFailure(msg: string, id: string, err: unknown): void {
+    if (err instanceof Error) {
+      if (loggedErrors.has(err)) {
+        logger.warn({ msg, id, reason: String(err) })
+        return
+      }
+      loggedErrors.add(err)
+    }
+    logger.warn({ msg, id, err })
+  }
+
   for await (const eventRow of streamEvents(connections, 'price-change')) {
     const { trigger } = eventRow.event
     if (trigger.type !== 'price-change') continue
+    const { currencyPair, dailyChange, hourlyChange } = trigger
+    if (dailyChange == null && hourlyChange == null) continue // Both are off
     const now = new Date()
+    const id = eventRow.event.created.toISOString()
 
     try {
-      const { currencyPair } = trigger
-
       // Grab the price:
       const price = await tools.rates.getRate(currencyPair, now)
       if (price == null) continue
 
-      // Check the triggers:
-      await checkPriceChange(tools, eventRow, now, price, 'day')
-      await checkPriceChange(tools, eventRow, now, price, 'hour')
+      // Check the triggers, so that one failing does not stop the other:
+      for (const mode of ['day', 'hour'] as const) {
+        await checkPriceChange(tools, eventRow, now, price, mode).catch(err => {
+          logFailure(`Failed ${mode} price check`, id, err)
+        })
+      }
     } catch (err) {
-      const id = eventRow.event.created.toISOString()
-      logger.warn({ msg: 'Failed event', id, err })
+      logFailure('Failed event', id, err)
     }
 
     heartbeat(`row '${eventRow.id}'`)
@@ -49,6 +65,7 @@ async function checkPriceChange(
   // Figure out what we are checking:
   const msBack = mode === 'hour' ? HOUR : DAY
   const triggerPercent = mode === 'hour' ? hourlyChange : dailyChange
+  if (triggerPercent == null) return // This check is off
 
   // We either use the time gap, or we use the last trigger time,
   // whichever is later:
@@ -64,7 +81,7 @@ async function checkPriceChange(
   // Trigger if the change is bigger than our threshold:
   const change = 100 * ((toPrice - fromPrice) / fromPrice)
   if (!Number.isFinite(change)) return // The earlier price was zero
-  if (triggerPercent == null || Math.abs(change) < triggerPercent) return
+  if (Math.abs(change) < triggerPercent) return
 
   logger.info({ msg: 'Sending price change', currencyPair, change, event })
 
@@ -103,6 +120,8 @@ async function checkPriceChange(
     })
   }
 
+  // Set this before saving. If the save fails after the daily alert, the hourly
+  // check then compares the price with itself, and sends no second alert:
   event.triggered = now
   await eventRow.save()
 }
